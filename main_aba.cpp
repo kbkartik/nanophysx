@@ -29,6 +29,8 @@ int main() {
   world.gravity = Vec3(0.0f, 0.0f, -9.81f);
 
   ReducedLink l1, l2, l3;
+
+  // Link mass and body-frame inertia properties.
   l1.mass = 1.2f;
   l2.mass = 1.0f;
   l3.mass = 0.8f;
@@ -38,21 +40,25 @@ int main() {
   l1.inertiaBody = boxInertia(l1.mass, l1.halfExtents);
   l2.inertiaBody = boxInertia(l2.mass, l2.halfExtents);
   l3.inertiaBody = boxInertia(l3.mass, l3.halfExtents);
+
+  // Link topology and inboard joint geometry. parent = -1 means fixed world/base.
   l1.parent = -1;
   l2.parent = 0;
   l3.parent = 1;
   l1.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3::Zero(),
-                       Vec3(0.0f, 0.0f, -0.75f));
-  l2.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.15f),
-                       Vec3(0.0f, 0.0f, -0.67f));
-  l3.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.13f),
-                       Vec3(0.0f, 0.0f, -0.54f));
+                       Vec3(0.0f, 0.0f, -0.45f));
+  l2.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.45f),
+                       Vec3(0.0f, 0.0f, -0.40f));
+  l3.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.40f),
+                       Vec3(0.0f, 0.0f, -0.32f));
 
   world.addLink(l1);
   world.addLink(l2);
   world.addLink(l3);
 
   ReducedRevoluteJoint j1, j2, j3;
+
+  // Joint limits and simple PD gains.
   j1.limitLower = -1.3f;
   j1.limitUpper = 1.3f;
   j1.kp = 24.0f;

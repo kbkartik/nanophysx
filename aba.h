@@ -8,126 +8,162 @@
 //
 // This computes qdd directly using articulated-body recursion instead of
 // building M(q) explicitly.
+//
+// Notation reminder:
+// - spatialTransParentToChild maps parent-frame motion vectors into child-frame
+//   motion vectors.
+// - parent < 0 means the link is attached directly to the fixed world/base.
 // -----------------------------------------------------------------------------
 
-inline SpatialMat motionTransformParentToChild(const Vec3 &r_parent_to_child) {
-  SpatialMat X = SpatialMat::Zero();
-  X.block<3, 3>(0, 0) = Mat3::Identity();
-  X.block<3, 3>(3, 0) = -skew(r_parent_to_child);
-  X.block<3, 3>(3, 3) = Mat3::Identity();
-  return X;
-}
-
-inline SpatialMat forceTransformChildToParent(const Vec3 &r_parent_to_child) {
-  SpatialMat Xf = SpatialMat::Zero();
-  Xf.block<3, 3>(0, 0) = Mat3::Identity();
-  Xf.block<3, 3>(0, 3) = skew(r_parent_to_child);
-  Xf.block<3, 3>(3, 3) = Mat3::Identity();
-  return Xf;
-}
-
-inline SpatialMat shiftInertiaToParent(const SpatialMat &I_child,
-                                       const Vec3 &r_parent_to_child) {
-  const SpatialMat X = motionTransformParentToChild(r_parent_to_child);
-  const SpatialMat Xf = forceTransformChildToParent(r_parent_to_child);
-  return Xf * I_child * X;
-}
-
 struct ABAWorld : ReducedArticulation {
-  // Initialize each link with the isolated-body quantities used by ABA before
-  // the downward articulated-body sweep merges child effects into parents.
-  void initSerialLinks(std::vector<SpatialVec> &zhat_A,
-                       std::vector<SpatialVec> &chat_A,) const {
-    for (int i = 1; i <= links.size(); ++i) {
-      const SpatialVec parentTwistInChild = spatialMotionParentToChild(
-        links[i].cachedRotParentToThis, 
-        links[i].cachedRVector,
-        linkTwistLocal[i-1]
-      );
+  struct SerialLinkScratch {
+    SpatialMat articulatedInertia = SpatialMat::Zero();
+    SpatialVec zeroAccForce = SpatialVec::Zero();
+    SpatialVec coriolis = SpatialVec::Zero();
+    SpatialMat spatialTransParentToChild = SpatialMat::Zero();
 
-      zhat_A[i] = spatialZeroAccelerationForceAtComFrame(links[i].mass, gravity, linkTwistLocal[i], links[i].inertiaBody);
-      chat_A[i] = spatialCoriolisAtComFrame(parentTwistInChild, links[i].jointMotionSubspace, links[i].cachedRVector);
+    SpatialVec Is = SpatialVec::Zero();
+    float d = 0.0f;
+    SpatialVec zeroAccForcePlusIc = SpatialVec::Zero();
+    float u = 0.0f;
+  };
+
+  // Initialize each link with the isolated-body quantities used by ABA before
+  // the downward articulated-body sweep merges child effects into parents:
+  // isolated articulated inertia, zero-acceleration force, local Coriolis
+  // term, and the cached parent-to-child spatial transform.
+  void initSerialLinks(std::vector<SerialLinkScratch> &scratch) const {
+    for (int i = 0; i < linkCount(); ++i) {
+      const int parent = links[i].parent;
+      const SpatialVec parentTwistInChild =
+          (parent >= 0)
+              ? spatialTransformVec(links[i].rotParentComToChildCom,
+                                    links[i].parentComToChildComInChild,
+                                    linkTwistLocal[parent])
+              : SpatialVec::Zero();
+
+      scratch[i].spatialTransParentToChild =
+          getSpatialTransformationMat(links[i].rotParentComToChildCom,
+                                      links[i].parentComToChildComInChild);
+      scratch[i].articulatedInertia = links[i].isolatedSpatialInertia;
+      scratch[i].zeroAccForce = spatialZeroAccelerationForceAtComFrame(
+          links[i].mass, gravity, linkTwistLocal[i], links[i].inertiaBody);
+      scratch[i].coriolis = spatialCoriolisAtComFrame(
+          parentTwistInChild, links[i].jointMotionSubspace,
+          links[i].parentComToChildComInChild);
     }
   }
 
   Eigen::VectorXf serialFwdDynamics(const Eigen::VectorXf &q, const Eigen::VectorXf &qd, const Eigen::VectorXf &tau)
   {
-    for (int i = 0; i < jointCount(); ++i) {
+    Eigen::VectorXf qdd = Eigen::VectorXf::Zero(dofCount());
+
+    for (int i = 0; i < dofCount(); ++i) {
       joints[i].q = q(i);
       joints[i].qd = qd(i);
       joints[i].tau = tau(i);
       joints[i].qdd = 0.0f;
     }
     
-    std::vector<SpatialVec> zhat_A(links.size(), SpatialVec::Zero());
-    std::vector<SpatialVec> chat_A(links.size(), SpatialVec::Zero());
-    std::vector<SpatialVec> newIhat_A(links.size(), SpatialVec::Zero());
+    std::vector<SerialLinkScratch> scratch(linkCount());
 
     computeLinkVelocities();
-    initSerialLinks(zhat_A, chat_A);
+    initSerialLinks(scratch);
 
-    const SpatialVec Is;
-
-    for (int i = links.size()-1; i >= 1; --i){
-
-      // We will refer to i-1 as the parent and i as the child, since we are doing a backward pass from leaf to root.
+    // Backward pass: fold each child link's articulated inertia and
+    // zero-acceleration force contribution into its parent.
+    for (int i = linkCount() - 1; i >= 1; --i){
 
       const ReducedLink &link = links[i];
       const int parent = link.parent;
-
-      // for left link, Ihat_A_i = isolated spatial inertia
-      if (i == links.size()-1) {
-        newIhat_A[i] = link.isolatedSpatialInertia;
-      }
-      isolated_Ihat_A_parent = links[parent].isolatedSpatialInertia;
+      SpatialMat jointProjectedInertia = SpatialMat::Zero();
+      SpatialMat reducedArticulatedInertia = SpatialMat::Zero();
+      SpatialMat reducedInertiaInParentFrame = SpatialMat::Zero();
+      SpatialVec propagatedZeroAccForce = SpatialVec::Zero();
+      const SpatialMat spatialTransChildToParent =
+          getInverseSpatialTransformationMat(link.rotParentComToChildCom,
+                                             link.parentComToChildComInChild);
       
-      Is = newIhat_A[i] * links[i].jointMotionSubspace;
-      numerator = Is * spatialTranspose(Is) * newIhat_A[i];
-      denominator = std::max(1e-6f, spatialTranspose(links[i].jointMotionSubspace) * Is);
-      // bracket_term = Ihat_A_i - numerator / denominator;
-      bracket_term = newIhat_A[i] - (numerator / denominator);
-      i_X_i_minus_1 = getSpatialTransformationMat(links[i].cachedRotParentToThis, links[i].cachedRVector);
-      i_X_i_minus_1_inv = getInverseSpatialTransformationMat(links[i].cachedRotParentToThis, links[i].cachedRVector);
-      right_term = bracket_term, i_X_i_minus_1;
-      final_term = i_X_i_minus_1_inv * right_term;
-      newIhat_A[i-1] = isolated_Ihat_A_parent + final_term;
+      // Updating articulated inertias
+      scratch[i].Is =
+          scratch[i].articulatedInertia * links[i].jointMotionSubspace;
+      // Rank-1 joint elimination term: (I S) S^T I.
+      jointProjectedInertia =
+          scratch[i].Is * spatialTranspose(links[i].jointMotionSubspace) *
+          scratch[i].articulatedInertia;
+      const float jointSpaceInertia =
+          spatialDotProduct(links[i].jointMotionSubspace, scratch[i].Is);
+      scratch[i].d = std::max(1e-6f, jointSpaceInertia);
+      reducedArticulatedInertia =
+          scratch[i].articulatedInertia -
+          (jointProjectedInertia / scratch[i].d);
+      reducedInertiaInParentFrame = spatialTransChildToParent *
+                                    reducedArticulatedInertia *
+                                    scratch[i].spatialTransParentToChild;
+      scratch[parent].articulatedInertia += reducedInertiaInParentFrame;
 
-      // TODO: Compute zhat_A[i-1]
-      common_zhat_Ihat_chat_term = zhat_A[i] + newIhat_A[i] * chat_A[i];
-      common_inner_bracket_term = tau[i].dot(links[i].jointAxisTop) - spatialTranspose(links[i].jointMotionSubspace) * common_zhat_Ihat_chat_term;
-      numerator = Is * common_inner_bracket_term;
-      bracket_term = common_zhat_Ihat_chat_term + numerator / denominator;
-      zhat_A[i-1] += i_X_i_minus_1_inv * bracket_term;
+      // Updating bias forces
+      scratch[i].zeroAccForcePlusIc =
+          scratch[i].zeroAccForce +
+          scratch[i].articulatedInertia * scratch[i].coriolis;
+      scratch[i].u =
+          tau(i) - spatialDotProduct(links[i].jointMotionSubspace,
+                                     scratch[i].zeroAccForcePlusIc);
+      propagatedZeroAccForce =
+          scratch[i].zeroAccForcePlusIc +
+          ((scratch[i].Is * scratch[i].u) / scratch[i].d);
+      scratch[parent].zeroAccForce += spatialTransChildToParent * propagatedZeroAccForce;
+
     }
 
-    std::vector<SpatialVec> ahat(links.size(), SpatialVec::Zero());
-    for (int i = 1; i < links.size(); ++i) {
+    if (linkCount() > 0) {
+      scratch[0].Is = scratch[0].articulatedInertia * links[0].jointMotionSubspace;
+      scratch[0].zeroAccForcePlusIc =
+          scratch[0].zeroAccForce +
+          scratch[0].articulatedInertia * scratch[0].coriolis;
+      const float rootJointSpaceInertia =
+          spatialDotProduct(links[0].jointMotionSubspace, scratch[0].Is);
+      scratch[0].d = std::max(1e-6f, rootJointSpaceInertia);
+      scratch[0].u =
+          tau(0) - spatialDotProduct(links[0].jointMotionSubspace,
+                                     scratch[0].zeroAccForcePlusIc);
+    }
+
+    std::vector<SpatialVec> ahat(linkCount(), SpatialVec::Zero());
+    // Forward pass: recover joint accelerations and link accelerations
+    // from the reduced articulated quantities.
+    for (int i = 0; i < linkCount(); ++i) {
       const ReducedLink &link = links[i];
       const int parent = link.parent;
-
-      i_X_i_minus_1 = getSpatialTransformationMat(links[i].cachedRotParentToThis, links[i].cachedRVector);
-      ahat_pre = i_X_i_minus_1 * ahat[parent];
-
-      numerator = common_inner_bracket_term[i] - spatialTranspose(links[i].jointMotionSubspace) * Ihat_A[i] * ahat_pre;
-      denominator = std::max(1e-6f, spatialTranspose(links[i].jointMotionSubspace) * Is);
-      qdd_i = numerator / denominator;
-      ahat[i] = ahat_pre + chat_A[i] + links[i].jointMotionSubspace * qdd_i;
+      SpatialVec parentAccelInChild = SpatialVec::Zero();
+      if (parent >= 0) {
+        parentAccelInChild = scratch[i].spatialTransParentToChild * ahat[parent];
+      }
+      const float jointAccelNumerator =
+          scratch[i].u - spatialDotProduct(
+                             link.jointMotionSubspace,
+                             scratch[i].articulatedInertia * parentAccelInChild);
+      const float qdd_i = jointAccelNumerator / scratch[i].d;
+      qdd(i) = qdd_i;
+      ahat[i] = parentAccelInChild + scratch[i].coriolis +
+                links[i].jointMotionSubspace * qdd_i;
     }
+
+    return qdd;
   }
 
-  // Articulated-Body Algorithm in a world-coordinate spatial form.
+  // Thin wrapper around the local-frame serial ABA forward-dynamics pass.
   // Inputs: q, qd, tau
   // Output: qdd directly, without explicitly forming M(q)
   Eigen::VectorXf forwardDynamicsABA(const Eigen::VectorXf &q,
                                      const Eigen::VectorXf &qd,
                                      const Eigen::VectorXf &tau) {
-    
-    // TODO: Integrate serialFwdDynamics into this function later.
+    return serialFwdDynamics(q, qd, tau);
   }
 
   // Forward dynamics via ABA, then standard joint-space integration.
   void step(float dt) {
-    const int n = jointCount();
+    const int n = dofCount();
     if (n == 0)
       return;
 

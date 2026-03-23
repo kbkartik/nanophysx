@@ -57,6 +57,12 @@ using SpatialVec = Eigen::Matrix<float, 6, 1>;
 using SpatialMat = Eigen::Matrix<float, 6, 6>;
 using RowSpatialVec = Eigen::Matrix<float, 1, 6>;
 
+// Rotation / transform notation used in this file:
+// - q_ab rotates vectors expressed in frame b into frame a.
+// - T_ab means "frame b relative to frame a".
+// - A vector named "...InChild" is resolved in the child frame.
+// With Eigen's quaternion convention, rotate(q_ab, v_b) returns v_a.
+
 inline SpatialVec makeSpatial(const Vec3 &w, const Vec3 &v) {
   SpatialVec s;
   s << w.x(), w.y(), w.z(), v.x(), v.y(), v.z();
@@ -65,16 +71,6 @@ inline SpatialVec makeSpatial(const Vec3 &w, const Vec3 &v) {
 
 inline Vec3 spatialAngular(const SpatialVec &s) { return Vec3(s(0), s(1), s(2)); }
 inline Vec3 spatialLinear(const SpatialVec &s) { return Vec3(s(3), s(4), s(5)); }
-
-// Transforms spatial vector from a parent frame to child frame
-inline SpatialVec spatialMotionParentToChild(const Quat &rotParentToChild,
-                                             const Vec3 &parentToChildInChild,
-                                             const SpatialVec &vParent) {
-  const Vec3 wChild = rotate(rotParentToChild, spatialAngular(vParent));
-  const Vec3 vChild =
-      rotate(rotParentToChild, spatialLinear(vParent)) - cross(parentToChildInChild, wChild);
-  return makeSpatial(wChild, vChild);
-}
 
 inline SpatialVec spatialZeroAccelerationForceAtComFrame(float mass,
                                                          const Vec3 &gravity,
@@ -85,7 +81,6 @@ inline SpatialVec spatialZeroAccelerationForceAtComFrame(float mass,
       cross(spatialAngular(v), I_body * spatialAngular(v));
   return makeSpatial(gyroscopicTorque, gravityForce);
 }
-//TODO: Directly update this?
 inline SpatialMat spatialInertiaAtComFrame(float mass, const Mat3 &I_body) {
   SpatialMat I = SpatialMat::Zero();
   I.block<3, 3>(0, 0) = I_body;
@@ -105,10 +100,8 @@ inline SpatialVec spatialCoriolisAtComFrame(const SpatialVec &v_parent,
   return makeSpatial(ang_coriolis, lin_coriolis);
 }
 
-inline int spatialDotProduct(const SpatialVec &a,
-                             const SpatialVec &b)
-{
-  return spatialLinear(a).dot(spatialAngular(b)) + spatialAngular(a).dot(spatialLinear(b));
+inline float spatialDotProduct(const SpatialVec &a, const SpatialVec &b) {
+  return a.dot(b);
 }
 
 inline RowSpatialVec spatialTranspose(const SpatialVec &s) {
@@ -117,6 +110,7 @@ inline RowSpatialVec spatialTranspose(const SpatialVec &s) {
   return out;
 }
 
+// Transforms spatial vector from a parent frame to child frame
 inline SpatialVec spatialTransformVec(const Quat &q, const Vec3 &p, const SpatialVec &s) {
   const Vec3 w = rotate(q, spatialAngular(s));
   const Vec3 v = rotate(q, spatialLinear(s)) - cross(p, w);
@@ -155,11 +149,11 @@ struct ReducedLink {
 
   int parent = -1;
 
-  // Rotates parent-frame vectors into this link frame when q=0.
-  Quat zeroRotParentToThis = Quat::Identity();
-  // Vector from the joint to this link COM, expressed in this link frame.
+  // Zero-angle parent-COM-frame to child-COM-frame rotation.
+  Quat zeroRotParentComToChildCom = Quat::Identity();
+  // Joint -> child COM vector, expressed in the child COM frame.
   Vec3 dVector = Vec3::Zero();
-  // Vector from the parent COM to the joint, expressed in the parent frame.
+  // Parent COM -> joint vector, expressed in the parent COM frame.
   Vec3 eVector = Vec3::Zero();
 
   // Revolute motion subspace resolved in this link frame.
@@ -168,15 +162,18 @@ struct ReducedLink {
   SpatialVec jointMotionSubspace = makeSpatial(Vec3(1.0f, 0.0f, 0.0f),
                                                Vec3::Zero());
 
-  // Current parent->this rotation and parent COM->child COM offset, both
-  // expressed in this link frame.
-  Quat cachedRotParentToThis = Quat::Identity();
-  Vec3 cachedRVector = Vec3::Zero();
+  // Current relative transform from the parent COM frame to this link COM
+  // frame:
+  // - rotParentComToChildCom rotates parent-COM-frame vectors into child-COM-frame vectors.
+  // - parentComToChildComInChild is the parent COM -> child COM vector,
+  //   expressed in the child COM frame.
+  Quat rotParentComToChildCom = Quat::Identity();
+  Vec3 parentComToChildComInChild = Vec3::Zero();
 
   void configureRevolute(const Vec3 &jointAxis, const Vec3 &parentComToJoint,
                          const Vec3 &jointToChildCom,
-                         const Quat &rotParentToThis = Quat::Identity()) {
-    zeroRotParentToThis = rotParentToThis;
+                         const Quat &zeroRotParentComToChildCom = Quat::Identity()) {
+    this->zeroRotParentComToChildCom = zeroRotParentComToChildCom;
     dVector = jointToChildCom;
     eVector = parentComToJoint;
     axisTop = normalizedOrZero(jointAxis);
@@ -184,15 +181,13 @@ struct ReducedLink {
     jointMotionSubspace = makeSpatial(axisTop, axisBottom);
   }
 
-  // TODO: Directly update this?
-  void updateSpatialInertia() {
-    isolatedSpatialInertia = spatialInertiaAtComFrame(mass, inertiaBody);
-  }
-
-  void updateCacheRevolute(float q) {
-    cachedRotParentToThis =
-        (Quat(Eigen::AngleAxisf(-q, axisTop)) * zeroRotParentToThis).normalized();
-    cachedRVector = dVector + rotate(cachedRotParentToThis, eVector);
+  void updateRelativeLinkTransformation(float q) {
+    // First update the parent-COM -> child-COM rotation for the current joint
+    // angle, then build the parent COM -> child COM offset in the child frame.
+    rotParentComToChildCom =
+        (Quat(Eigen::AngleAxisf(-q, axisTop)) * zeroRotParentComToChildCom).normalized();
+    parentComToChildComInChild =
+        dVector + rotate(rotParentComToChildCom, eVector);
   }
 };
 
@@ -226,68 +221,77 @@ struct ReducedArticulation {
   // Twist of each link's COM/body frame resolved in the link's local frame.
   std::vector<SpatialVec> linkTwistLocal;
 
-  int addLink(const ReducedLink &link) {
+  void addLink(const ReducedLink &link) {
     links.push_back(link);
-    links.back().updateSpatialInertia();
+    links.back().isolatedSpatialInertia =
+        spatialInertiaAtComFrame(links.back().mass, links.back().inertiaBody);
     linkPoseWorld.push_back(identityTransform3());
     linkTwistLocal.push_back(SpatialVec::Zero());
-    // TODO: Do we need static cast?
-    return static_cast<int>(links.size()) - 1;
   }
 
-  int addRevoluteJoint(const ReducedRevoluteJoint &joint) {
+  void addRevoluteJoint(const ReducedRevoluteJoint &joint) {
     joints.push_back(joint);
-    return static_cast<int>(joints.size()) - 1;
   }
 
   void setJointTarget(int jointId, float targetQ) { joints[jointId].targetQ = targetQ; }
 
-  int jointCount() const { return static_cast<int>(joints.size()); }
-  int dofCount() const { return jointCount(); }
+  int linkCount() const { return static_cast<int>(links.size()); }
+  int dofCount() const { return linkCount(); }
 
-  //TODO: Directly update revolute caches
-  void updateLinkCaches() {
-    const int n = std::min(static_cast<int>(links.size()), jointCount());
+  void updateRelativeLinkTransformationCaches() {
+    const int n = linkCount();
     for (int i = 0; i < n; ++i) {
-      links[i].updateCacheRevolute(joints[i].q);
+      links[i].updateRelativeLinkTransformation(joints[i].q);
     }
   }
 
   void forwardKinematics() {
-    updateLinkCaches();
+    updateRelativeLinkTransformationCaches();
 
-    const int num_links = std::min(static_cast<int>(links.size()), jointCount());
+    const int num_links = linkCount();
     for (int i = 0; i < num_links; ++i) {
       const ReducedLink &link = links[i];
       const int parent = link.parent;
+      // parent < 0 means this link is attached directly to the fixed world/base.
       const Transform3 &T_wp =
           (parent >= 0) ? linkPoseWorld[parent] : identityTransform3();
 
       Transform3 T_wc = identityTransform3();
-      T_wc.q = (T_wp.q * link.cachedRotParentToThis.conjugate()).normalized();
-      T_wc.p = T_wp.p + rotate(T_wc.q, link.cachedRVector);
+      // T_wp.q is q_wp and rotParentComToChildCom is q_cp, so
+      // q_wc = q_wp * q_pc = q_wp * conjugate(q_cp).
+      T_wc.q = (T_wp.q * link.rotParentComToChildCom.conjugate()).normalized();
+      // The parent COM -> child COM offset is resolved in the child frame,
+      // so rotate it with q_wc before adding it in world.
+      T_wc.p = T_wp.p + rotate(T_wc.q, link.parentComToChildComInChild);
       linkPoseWorld[i] = T_wc;
     }
   }
 
   void computeLinkVelocities() {
-    updateLinkCaches();
+    updateRelativeLinkTransformationCaches();
 
-    const int num_links = static_cast<int>(links.size());
+    const int num_links = linkCount();
 
     for (int i = 0; i < num_links; ++i) {
-      linkTwistLocal[i+1] = spatialTransform(
-          link.cachedRotParentToThis, link.cachedRVector, linkTwistLocal[i]);
+      const ReducedLink &link = links[i];
+      const int parent = link.parent;
+      // parent < 0 means this link inherits zero twist from the fixed world/base.
+      const SpatialVec parentTwistInChild =
+          (parent >= 0)
+              ? spatialTransformVec(link.rotParentComToChildCom,
+                                    link.parentComToChildComInChild,
+                                    linkTwistLocal[parent])
+              : SpatialVec::Zero();
 
-      // add relative joint velocity (in this case, revolute joint)
-      linkTwistLocal[i+1] += joints[i].qd * link.jointMotionSubspace;
+      linkTwistLocal[i] =
+          parentTwistInChild + joints[i].qd * link.jointMotionSubspace;
     }
   }
 
   // Build the generalized forces applied this step. For now this is just
   // motor PD + simple limit torques.
   Eigen::VectorXf buildAppliedTau() {
-    const int n = jointCount();
+    const int n = dofCount();
     Eigen::VectorXf tau(n);
     for (int i = 0; i < n; ++i) {
       auto &j = joints[i];
@@ -311,10 +315,10 @@ struct ReducedArticulation {
     return tau;
   }
 
-  // Semi-implicit Euler in joint space. FK runs after this to recover link
-  // poses and twists in world space.
+  // Semi-implicit Euler in joint space. FK runs after this to recover world
+  // poses and local-frame link twists.
   void integrateJoints(const Eigen::VectorXf &qdd, float dt) {
-    const int n = jointCount();
+    const int n = dofCount();
     for (int i = 0; i < n; ++i) {
       auto &j = joints[i];
       j.qdd = qdd(i);
