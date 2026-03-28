@@ -79,12 +79,12 @@ inline SpatialVec spatialZeroAccelerationForceAtComFrame(float mass,
   const Vec3 gravityForce = -mass * gravity;
   const Vec3 gyroscopicTorque =
       cross(spatialAngular(v), I_body * spatialAngular(v));
-  return makeSpatial(gyroscopicTorque, gravityForce);
+  return makeSpatial(gravityForce, gyroscopicTorque);
 }
 inline SpatialMat spatialInertiaAtComFrame(float mass, const Mat3 &I_body) {
   SpatialMat I = SpatialMat::Zero();
-  I.block<3, 3>(0, 0) = I_body;
-  I.block<3, 3>(3, 3) = mass * Mat3::Identity();
+  I.block<3, 3>(0, 3) = mass * Mat3::Identity();
+  I.block<3, 3>(3, 0) = I_body;
   return I;
 }
 
@@ -101,6 +101,11 @@ inline SpatialVec spatialCoriolisAtComFrame(const SpatialVec &v_parent,
 }
 
 inline float spatialDotProduct(const SpatialVec &a, const SpatialVec &b) {
+  /*const Vec3 a_top = spatialAngular(a);
+  const Vec3 a_bottom = spatialLinear(a);
+  const Vec3 b_top = spatialAngular(b);
+  const Vec3 b_bottom = spatialLinear(b);
+  return a_bottom.dot(b_top) + a_top.dot(b_bottom);*/
   return a.dot(b);
 }
 
@@ -236,6 +241,7 @@ struct ReducedArticulation {
   void setJointTarget(int jointId, float targetQ) { joints[jointId].targetQ = targetQ; }
 
   int linkCount() const { return static_cast<int>(links.size()); }
+  int jointCount() const { return static_cast<int>(joints.size()); }
   int dofCount() const { return linkCount(); }
 
   void updateRelativeLinkTransformationCaches() {
@@ -286,6 +292,42 @@ struct ReducedArticulation {
       linkTwistLocal[i] =
           parentTwistInChild + joints[i].qd * link.jointMotionSubspace;
     }
+  }
+
+  Transform3 jointRelativeTransform(int jointId) {
+    updateRelativeLinkTransformationCaches();
+
+    const ReducedLink &link = links[jointId];
+    Transform3 rel = identityTransform3();
+    rel.q = link.rotParentComToChildCom.conjugate().normalized();
+    rel.p = link.eVector + rotate(rel.q, link.dVector);
+    return rel;
+  }
+
+  Vec3 jointRelativeTranslation(int jointId) {
+    return jointRelativeTransform(jointId).p;
+  }
+
+  Quat jointRelativeRotation(int jointId) {
+    return jointRelativeTransform(jointId).q;
+  }
+
+  float jointClosureError(int jointId) {
+    forwardKinematics();
+
+    const int parent = links[jointId].parent;
+    const Transform3 &parentPose =
+        (parent >= 0) ? linkPoseWorld[parent] : identityTransform3();
+    const Transform3 expectedChildPose =
+        compose(parentPose, jointRelativeTransform(jointId));
+    const Transform3 &actualChildPose = linkPoseWorld[jointId];
+
+    const float positionError =
+        (expectedChildPose.p - actualChildPose.p).norm();
+    const float rotationAlignment =
+        std::abs(expectedChildPose.q.dot(actualChildPose.q));
+    const float rotationError = std::abs(1.0f - rotationAlignment);
+    return positionError + rotationError;
   }
 
   // Build the generalized forces applied this step. For now this is just

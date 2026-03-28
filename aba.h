@@ -41,15 +41,19 @@ struct ABAWorld : ReducedArticulation {
                                     links[i].parentComToChildComInChild,
                                     linkTwistLocal[parent])
               : SpatialVec::Zero();
+      const SpatialVec jointVelocity =
+          joints[i].qd * links[i].jointMotionSubspace;
 
       scratch[i].spatialTransParentToChild =
           getSpatialTransformationMat(links[i].rotParentComToChildCom,
                                       links[i].parentComToChildComInChild);
       scratch[i].articulatedInertia = links[i].isolatedSpatialInertia;
+      const Vec3 gravityInLink =
+          rotate(linkPoseWorld[i].q.conjugate(), gravity);
       scratch[i].zeroAccForce = spatialZeroAccelerationForceAtComFrame(
-          links[i].mass, gravity, linkTwistLocal[i], links[i].inertiaBody);
+          links[i].mass, gravityInLink, linkTwistLocal[i], links[i].inertiaBody);
       scratch[i].coriolis = spatialCoriolisAtComFrame(
-          parentTwistInChild, links[i].jointMotionSubspace,
+          parentTwistInChild, jointVelocity,
           links[i].parentComToChildComInChild);
     }
   }
@@ -67,6 +71,7 @@ struct ABAWorld : ReducedArticulation {
     
     std::vector<SerialLinkScratch> scratch(linkCount());
 
+    //forwardKinematics();
     computeLinkVelocities();
     initSerialLinks(scratch);
 
@@ -92,7 +97,7 @@ struct ABAWorld : ReducedArticulation {
           scratch[i].Is * spatialTranspose(links[i].jointMotionSubspace) *
           scratch[i].articulatedInertia;
       const float jointSpaceInertia =
-          spatialDotProduct(links[i].jointMotionSubspace, scratch[i].Is);
+          spatialDotProduct(spatialTranspose(links[i].jointMotionSubspace), scratch[i].Is);
       scratch[i].d = std::max(1e-6f, jointSpaceInertia);
       reducedArticulatedInertia =
           scratch[i].articulatedInertia -
@@ -107,7 +112,7 @@ struct ABAWorld : ReducedArticulation {
           scratch[i].zeroAccForce +
           scratch[i].articulatedInertia * scratch[i].coriolis;
       scratch[i].u =
-          tau(i) - spatialDotProduct(links[i].jointMotionSubspace,
+          tau(i) - spatialDotProduct(spatialTranspose(links[i].jointMotionSubspace),
                                      scratch[i].zeroAccForcePlusIc);
       propagatedZeroAccForce =
           scratch[i].zeroAccForcePlusIc +
@@ -122,10 +127,10 @@ struct ABAWorld : ReducedArticulation {
           scratch[0].zeroAccForce +
           scratch[0].articulatedInertia * scratch[0].coriolis;
       const float rootJointSpaceInertia =
-          spatialDotProduct(links[0].jointMotionSubspace, scratch[0].Is);
+          spatialDotProduct(spatialTranspose(links[0].jointMotionSubspace), scratch[0].Is);
       scratch[0].d = std::max(1e-6f, rootJointSpaceInertia);
       scratch[0].u =
-          tau(0) - spatialDotProduct(links[0].jointMotionSubspace,
+          tau(0) - spatialDotProduct(spatialTranspose(links[0].jointMotionSubspace),
                                      scratch[0].zeroAccForcePlusIc);
     }
 
@@ -141,7 +146,7 @@ struct ABAWorld : ReducedArticulation {
       }
       const float jointAccelNumerator =
           scratch[i].u - spatialDotProduct(
-                             link.jointMotionSubspace,
+                             spatialTranspose(link.jointMotionSubspace),
                              scratch[i].articulatedInertia * parentAccelInChild);
       const float qdd_i = jointAccelNumerator / scratch[i].d;
       qdd(i) = qdd_i;
