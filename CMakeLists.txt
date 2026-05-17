@@ -28,15 +28,19 @@ set(CMAKE_CXX_FLAGS_RELEASE "-O2")
 # All physics code is header-only; only the entry points need compiling.
 add_executable(nanophysics main.cpp)
 add_executable(nanophysics_aba main_aba.cpp)
+add_executable(nanophysics_mixed_contact main_mixed_contact.cpp)
 add_executable(nanophysics_maximal_articulation main_maximal_articulation.cpp)
 add_executable(nanophysics_test_aba test_aba.cpp)
+add_executable(nanophysics_test_mixed_contact test_mixed_contact.cpp)
 add_executable(nanophysics_rnea rnea/main_rnea.cpp)
 
 foreach(target
     nanophysics
     nanophysics_aba
+    nanophysics_mixed_contact
     nanophysics_maximal_articulation
     nanophysics_test_aba
+    nanophysics_test_mixed_contact
     nanophysics_rnea)
   target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rnea)
@@ -71,7 +75,10 @@ message(STATUS "Run after build:  ./nanophysics")
 message(STATUS "Then visualise:   python3 visualize.py sim_output.csv")
 message(STATUS "ABA demo: ./nanophysics_aba")
 message(STATUS "Then visualise: python3 visualize_aba.py sim_output_aba.csv")
+message(STATUS "Mixed contact demo: ./nanophysics_mixed_contact")
+message(STATUS "Then visualise: python3 visualize_mixed_contact.py sim_output_mixed_contact.csv")
 message(STATUS "Maximal articulation demo: ./nanophysics_maximal_articulation")
 message(STATUS "Then visualise: python3 visualize_maximal_articulation.py sim_output_maximal_articulation.csv")
 message(STATUS "Unified ABA tests: ./nanophysics_test_aba")
+message(STATUS "Mixed contact tests: ./nanophysics_test_mixed_contact")
 message(STATUS "RNEA demo: ./nanophysics_rnea")

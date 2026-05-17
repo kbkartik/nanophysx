@@ -31,6 +31,11 @@ This file describes the intent of each test in [`test_aba.cpp`](test_aba.cpp), p
 
 ## Running the Binary
 
+Build before running:
+
+- `cmake -S . -B build`
+- `cmake --build build --target nanophysics_test_aba`
+
 ### Test mode
 - Run:
   - `./build/nanophysics_test_aba`
@@ -272,6 +277,8 @@ These tests are enabled only when `NANO_HAVE_RBDL` is compiled in.
   - `logs/sim_output_rbdl_vs_nano.csv` by default
 - Can generate the CSV automatically:
   - `python3 test_visualize_aba_vs_rbdl.py --generate`
+  - This configures/builds `nanophysics_test_aba` in `build/` and runs
+    `--write-side-by-side-csv`.
 - What it shows:
   - 3-link ABA and RBDL chains side by side in 3D
   - joint-angle error traces

@@ -10,38 +10,37 @@
 //   4. Clear force/torque accumulators
 // =============================================================================
 #pragma once
-#include "maximal_articulation_solver.h"
 #include <vector>
 
+#include "maximal_articulation_solver.h"
+
 struct PhysicsWorld {
+	Vec3 gravity = Vec3(0.0f, 0.0f, -9.81f);  // [m/s²], Z-up world
+	std::vector<RigidBody> bodies;
+	std::vector<RevoluteJointX> joints;
 
-  Vec3 gravity = Vec3(0.0f, 0.0f, -9.81f); // [m/s²], Z-up world
-  std::vector<RigidBody> bodies;
-  std::vector<RevoluteJointX> joints;
+	void addBody(RigidBody b) { bodies.push_back(b); }
+	void addJoint(const RevoluteJointX& j) { joints.push_back(j); }
 
-  void addBody(RigidBody b) { bodies.push_back(b); }
-  void addJoint(const RevoluteJointX &j) { joints.push_back(j); }
+	// ── Advance simulation by dt seconds ─────────────────────────────────────
+	void step(float dt) {
+		// 1. Apply gravity — F = M·g  (only to dynamic bodies)
+		//    Baraff section 5.2: "The net force Fg = M·g"
+		for (auto& body : bodies) {
+			if (body.inverseMass > 0.0f)
+				body.applyForce(gravity * body.mass);
+		}
 
-  // ── Advance simulation by dt seconds ─────────────────────────────────────
-  void step(float dt) {
+		// 2. Integrate: forces/torques → updated P, L → v, ω → x, q
+		for (auto& body : bodies)
+			body.integrate(dt);
 
-    // 1. Apply gravity — F = M·g  (only to dynamic bodies)
-    //    Baraff section 5.2: "The net force Fg = M·g"
-    for (auto &body : bodies) {
-      if (body.inverseMass > 0.0f)
-        body.applyForce(gravity * body.mass);
-    }
+		// 3. Solve articulated joints
+		if (!joints.empty())
+			solveJoints(bodies, joints, dt);
 
-    // 2. Integrate: forces/torques → updated P, L → v, ω → x, q
-    for (auto &body : bodies)
-      body.integrate(dt);
-
-    // 3. Solve articulated joints
-    if (!joints.empty())
-      solveJoints(bodies, joints, dt);
-
-    // 4. Clear accumulators — gravity is re-accumulated fresh each step
-    for (auto &body : bodies)
-      body.clearAccumulators();
-  }
+		// 4. Clear accumulators — gravity is re-accumulated fresh each step
+		for (auto& body : bodies)
+			body.clearAccumulators();
+	}
 };
