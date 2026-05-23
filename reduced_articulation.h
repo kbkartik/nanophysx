@@ -5,83 +5,14 @@
 #include <cmath>
 #include <vector>
 
-#include "math3d.h"
+#include "spatial_math.h"
 
 // -----------------------------------------------------------------------------
-// Shared reduced-coordinate articulation model and spatial math utilities.
+// Shared reduced-coordinate articulation model.
 // Both solver variants build on the same joint/link representation:
 //   - rnea.h : inverse-dynamics based dense M(q) solve
 //   - aba.h  : articulated-body forward dynamics
 // -----------------------------------------------------------------------------
-
-struct Transform3 {
-	Vec3 p = Vec3::Zero();
-	Quat q = Quat::Identity();
-};
-
-inline Transform3 identityTransform3() { return {}; }
-
-inline Vec3 transformPoint(const Transform3& t, const Vec3& x) {
-	return t.p + rotate(t.q, x);
-}
-
-inline Vec3 transformVector(const Transform3& t, const Vec3& v) {
-	return rotate(t.q, v);
-}
-
-inline Transform3 compose(const Transform3& a, const Transform3& b) {
-	Transform3 out;
-	out.q = (a.q * b.q).normalized();
-	out.p = transformPoint(a, b.p);
-	return out;
-}
-
-inline Transform3 inverseOf(const Transform3& t) {
-	Transform3 out;
-	out.q = t.q.conjugate().normalized();
-	out.p = rotate(out.q, -t.p);
-	return out;
-}
-
-inline Mat3 skew(const Vec3& v) {
-	Mat3 s = Mat3::Zero();
-	s(0, 1) = -v.z();
-	s(0, 2) = v.y();
-	s(1, 0) = v.z();
-	s(1, 2) = -v.x();
-	s(2, 0) = -v.y();
-	s(2, 1) = v.x();
-	return s;
-}
-
-using SpatialVec = Eigen::Matrix<float, 6, 1>;
-using SpatialMat = Eigen::Matrix<float, 6, 6>;
-using RowSpatialVec = Eigen::Matrix<float, 1, 6>;
-
-// Rotation / transform notation used in this file:
-// - q_ab rotates vectors expressed in frame b into frame a.
-// - T_ab means "frame b relative to frame a".
-// - A vector named "...InChild" is resolved in the child frame.
-// With Eigen's quaternion convention, rotate(q_ab, v_b) returns v_a.
-
-inline SpatialVec makeSpatial(const Vec3& a, const Vec3& b) {
-	SpatialVec s;
-	s << a.x(), a.y(), a.z(), b.x(), b.y(), b.z();
-	return s;
-}
-
-inline SpatialVec makeSpatialMotion(const Vec3& angular, const Vec3& linear) {
-	return makeSpatial(angular, linear);
-}
-
-inline SpatialVec makeSpatialForce(const Vec3& linear, const Vec3& angular) {
-	return makeSpatial(linear, angular);
-}
-
-inline Vec3 spatialMotionAngular(const SpatialVec& s) { return Vec3(s(0), s(1), s(2)); }
-inline Vec3 spatialMotionLinear(const SpatialVec& s) { return Vec3(s(3), s(4), s(5)); }
-inline Vec3 spatialForceLinear(const SpatialVec& s) { return Vec3(s(0), s(1), s(2)); }
-inline Vec3 spatialForceAngular(const SpatialVec& s) { return Vec3(s(3), s(4), s(5)); }
 
 inline SpatialVec spatialZeroAccelerationForceAtComFrame(float mass,
 														 const Vec3& gravity,
@@ -91,6 +22,7 @@ inline SpatialVec spatialZeroAccelerationForceAtComFrame(float mass,
 	const Vec3 gyroscopicTorque = cross(spatialMotionAngular(v), I_body * spatialMotionAngular(v));
 	return makeSpatial(gravityForce, gyroscopicTorque);
 }
+
 inline SpatialMat spatialInertiaAtComFrame(float mass, const Mat3& I_body) {
 	SpatialMat I = SpatialMat::Zero();
 	I.block<3, 3>(0, 3) = mass * Mat3::Identity();
@@ -108,44 +40,6 @@ inline SpatialVec spatialCoriolisAtComFrame(const SpatialVec& v_parent,
 		2.0f * cross(w_parent, spatialMotionLinear(joint_velocity)) +
 		cross(spatialMotionAngular(joint_velocity), spatialMotionLinear(joint_velocity));
 	return makeSpatial(ang_coriolis, lin_coriolis);
-}
-
-inline float spatialDotProduct(const SpatialVec& a, const SpatialVec& b) {
-	return a.dot(b);
-}
-
-inline RowSpatialVec spatialTranspose(const SpatialVec& s) {
-	RowSpatialVec out;
-	out << s(3), s(4), s(5), s(0), s(1), s(2);
-	return out;
-}
-
-inline SpatialMat getSpatialTransformationMat(const Mat3& R, const Vec3& p) {
-	// R: rotation from frame A to B; r is in frame B;
-	const Mat3 px = skew(p);
-	SpatialMat X = SpatialMat::Zero();
-	X.block<3, 3>(0, 0) = R;
-	X.block<3, 3>(3, 0) = -px * R;
-	X.block<3, 3>(3, 3) = R;
-	return X;
-}
-
-inline SpatialMat getSpatialTransformationMat(const Quat& q, const Vec3& p) {
-	return getSpatialTransformationMat(quatToMat3(q), p);
-}
-
-inline SpatialMat getInverseSpatialTransformationMat(const Mat3& R, const Vec3& p) {
-	const Mat3 Rt = R.transpose();
-	const Mat3 px = skew(p);
-	SpatialMat Xinv = SpatialMat::Zero();
-	Xinv.block<3, 3>(0, 0) = Rt;
-	Xinv.block<3, 3>(3, 0) = Rt * px;
-	Xinv.block<3, 3>(3, 3) = Rt;
-	return Xinv;
-}
-
-inline SpatialMat getInverseSpatialTransformationMat(const Quat& q, const Vec3& p) {
-	return getInverseSpatialTransformationMat(quatToMat3(q), p);
 }
 
 struct ReducedLink {

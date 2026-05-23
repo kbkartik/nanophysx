@@ -29,7 +29,6 @@ struct ABAWorld : ReducedArticulation {
 	};
 	struct ImpulseResponseScratch {
 		SpatialMat articulatedInertia = SpatialMat::Zero();
-		SpatialMat IaX = SpatialMat::Zero();
 		SpatialMat innerProjectedJointInertiaOperator = SpatialMat::Zero();
 		SpatialMat spatialTransParentToChild = SpatialMat::Zero();
 		float d = 0.0f;

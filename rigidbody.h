@@ -22,7 +22,7 @@
 //   dq/dt = ½[0,ω]·q   → q_new = q + ½ dt · [0,ω]*q   (Baraff eq. 4-2)
 // =============================================================================
 #pragma once
-#include "math3d.h"
+#include "spatial_math.h"
 
 struct RigidBody {
 	// ── PRIMARY STATE (Baraff sec. 2.11) ─────────────────────────────────────
