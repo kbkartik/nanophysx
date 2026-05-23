@@ -6,7 +6,7 @@
 // Step pipeline (Baraff section 3 — dydt / Compute_Force_and_Torque):
 //   1. Apply gravity:  F_gravity = M·g  (Baraff sec. 5.2, eq. 5-4)
 //   2. Integrate velocities, then predict poses
-//   3. Collision detection at predicted poses: emit ContactPointRef rows
+//   3. Collision detection at predicted poses: emit ContactPoint rows
 //   4. Solve contacts: PGS normal impulses plus patch-anchor friction
 //   5. Rewind poses, advance once with corrected velocities
 //   6. Clear force/torque accumulators
@@ -15,8 +15,7 @@
 #include <vector>
 
 #include "collision.h"
-#include "contact_cache.h"
-#include "frictionless_contact.h"
+#include "contact_manifold.h"
 #include "solver.h"
 
 struct RigidBodyPoseState {
@@ -27,7 +26,7 @@ struct RigidBodyPoseState {
 struct PhysicsWorld {
 	Vec3 gravity = Vec3(0.0f, 0.0f, -9.81f);  // [m/s²], Z-up world
 	std::vector<RigidBody> bodies;
-	ContactCache contactCache;
+	ContactManifoldCache contactManifoldCache;
 	float staticFriction = STATIC_FRICTION;
 	float dynamicFriction = DYNAMIC_FRICTION;
 
@@ -55,20 +54,19 @@ struct PhysicsWorld {
 		}
 
 		// 3. Collision detection — generate contact rows for this step
-		std::vector<ContactPointRef> contacts;
+		std::vector<ContactPoint> contacts;
 		for (auto& body : bodies)
 			if (body.inverseMass > 0.0f)
 				generateBoxGroundContacts(&body, contacts);
 
-		for (ContactPointRef& contact : contacts) {
+		for (ContactPoint& contact : contacts) {
 			contact.muStatic = staticFriction;
 			contact.muDynamic = dynamicFriction;
 		}
 
 		// 4. Resolve contacts through the shared PGS path with friction anchors.
-		solveContactsPGSWithFrictionAndCache(contactCache, contacts, dt,
-											 SOLVER_ITERATIONS, BAUMGARTE,
-											 PENETRATION_SLOP);
+		solvePGSContacts(contactManifoldCache, contacts, dt, SOLVER_ITERATIONS,
+						 BAUMGARTE, PENETRATION_SLOP);
 
 		// 5. Rewind predicted poses, then advance once with corrected velocities.
 		for (int i = 0; i < static_cast<int>(bodies.size()); ++i) {

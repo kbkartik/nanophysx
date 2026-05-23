@@ -23,7 +23,7 @@ static float horizontalMomentumNorm(const RigidBody& body) {
 	return Vec3(body.linearMomentum.x(), body.linearMomentum.y(), 0.0f).norm();
 }
 
-static int cachedPointCount(const ContactCache& cache) {
+static int cachedPointCount(const ContactManifoldCache& cache) {
 	int count = 0;
 	for (const ContactManifold& manifold : cache.manifolds) {
 		count += static_cast<int>(manifold.points.size());
@@ -31,7 +31,7 @@ static int cachedPointCount(const ContactCache& cache) {
 	return count;
 }
 
-static bool hasPersistentCachedPoint(const ContactCache& cache) {
+static bool hasPersistentCachedPoint(const ContactManifoldCache& cache) {
 	for (const ContactManifold& manifold : cache.manifolds) {
 		for (const CachedContactPoint& point : manifold.points) {
 			if (point.lifeTime > 1) {
@@ -42,7 +42,7 @@ static bool hasPersistentCachedPoint(const ContactCache& cache) {
 	return false;
 }
 
-static bool hasPersistentFrictionPatch(const ContactCache& cache) {
+static bool hasPersistentFrictionPatch(const ContactManifoldCache& cache) {
 	for (const ContactManifold& manifold : cache.manifolds) {
 		for (const CachedFrictionPatch& patch : manifold.frictionPatches) {
 			if (patch.lifeTime > 1 && patch.anchorCount > 0) {
@@ -53,7 +53,7 @@ static bool hasPersistentFrictionPatch(const ContactCache& cache) {
 	return false;
 }
 
-static int cachedFrictionAnchorCount(const ContactCache& cache) {
+static int cachedFrictionAnchorCount(const ContactManifoldCache& cache) {
 	int count = 0;
 	for (const ContactManifold& manifold : cache.manifolds) {
 		for (const CachedFrictionPatch& patch : manifold.frictionPatches) {
@@ -124,12 +124,12 @@ static MixedRunSummary runMixedContactScenario(int frames,
 			   world.lastDiagnostics.totalFrictionImpulse + 1.0e-5f);
 		summary.maxCacheManifolds =
 			std::max(summary.maxCacheManifolds,
-					 static_cast<int>(world.contactCache.manifolds.size()));
+					 static_cast<int>(world.contactManifoldCache.manifolds.size()));
 		summary.maxCachePoints =
-			std::max(summary.maxCachePoints, cachedPointCount(world.contactCache));
+			std::max(summary.maxCachePoints, cachedPointCount(world.contactManifoldCache));
 		summary.sawPersistentCachedPoint =
 			summary.sawPersistentCachedPoint ||
-			hasPersistentCachedPoint(world.contactCache);
+			hasPersistentCachedPoint(world.contactManifoldCache);
 	}
 
 	summary.maxHorizontalMomentum -= initialHorizontalMomentum;
@@ -142,7 +142,7 @@ static void assertGroundedBoxProducesContact() {
 	world.boxes[0].position.z() = 0.34f;
 	world.boxes[0].computeAuxiliaries();
 
-	std::vector<ContactPointRef> contacts = world.generateContacts();
+	std::vector<ContactPoint> contacts = world.generateContacts();
 	assert(!contacts.empty());
 	assert(world.lastStats.boxGroundContacts > 0);
 
@@ -171,7 +171,7 @@ static void assertAbaBoxOverlapProducesImpulse() {
 	box.angularMomentum = Vec3::Zero();
 	box.computeAuxiliaries();
 
-	std::vector<ContactPointRef> contacts = world.generateContacts();
+	std::vector<ContactPoint> contacts = world.generateContacts();
 	assert(world.lastStats.abaBoxContacts > 0);
 
 	const float initialMomentum = box.linearMomentum.norm();
@@ -225,11 +225,11 @@ static void assertSlidingBoxSlowsWithFriction() {
 	assert(finalMomentum < 6.0f);
 	assert(world.lastDiagnostics.totalFrictionImpulse > 0.0f);
 	assert(world.lastDiagnostics.maxFrictionImpulse > 0.0f);
-	assert(cachedFrictionAnchorCount(world.contactCache) > 0);
+	assert(cachedFrictionAnchorCount(world.contactManifoldCache) > 0);
 
 	printf("sliding friction: finalPh=%.6f friction=%.6f anchors=%d\n",
 		   finalMomentum, world.lastDiagnostics.totalFrictionImpulse,
-		   cachedFrictionAnchorCount(world.contactCache));
+		   cachedFrictionAnchorCount(world.contactManifoldCache));
 }
 
 static void assertZeroFrictionPreservesMoreHorizontalMotion() {
@@ -251,8 +251,8 @@ static void assertTangentWarmStartPersistsOnAnchors() {
 	MixedContactWorld world;
 	runSlidingBox(STATIC_FRICTION, DYNAMIC_FRICTION, 30, &world);
 
-	assert(hasPersistentFrictionPatch(world.contactCache));
-	assert(cachedFrictionAnchorCount(world.contactCache) > 0);
+	assert(hasPersistentFrictionPatch(world.contactManifoldCache));
+	assert(cachedFrictionAnchorCount(world.contactManifoldCache) > 0);
 	assert(world.lastDiagnostics.totalFrictionImpulse > 0.0f);
 
 	printf("friction warm-start: patches=%d anchors=%d totalFriction=%.6f\n",
