@@ -3,6 +3,7 @@
 // =============================================================================
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 #include "mixed_contact_setup.h"
 
@@ -12,7 +13,9 @@ int main() {
 	const float dt = 1.0f / 120.0f;
 	const int numSteps = 120 * 4;
 
-	FILE* csv = fopen("sim_output_mixed_contact.csv", "w");
+	std::filesystem::create_directories("logs");
+	const char* csvPath = "logs/sim_output_mixed_contact.csv";
+	FILE* csv = fopen(csvPath, "w");
 	fprintf(csv,
 			"t,total,aba_ground,box_ground,aba_box,"
 			"max_pen,total_lambda,aba_ground_lambda,box_ground_lambda,"
@@ -95,6 +98,6 @@ int main() {
 	}
 
 	fclose(csv);
-	printf("\nCSV written to sim_output_mixed_contact.csv\n");
+	printf("\nCSV written to %s\n", csvPath);
 	return 0;
 }

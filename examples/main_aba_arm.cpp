@@ -1,5 +1,5 @@
 // =============================================================================
-// main_aba.cpp — reduced-coordinate 3-link revolute arm demo using ABA
+// main_aba_arm.cpp - reduced-coordinate 3-link revolute arm demo using ABA
 // =============================================================================
 // This demo uses the same articulation model as featherstone.h, but computes
 // forward dynamics with the articulated-body algorithm in aba.h:
@@ -10,6 +10,7 @@
 // =============================================================================
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 #include "aba.h"
 
@@ -84,7 +85,9 @@ int main() {
 	const float dt = 1.0f / 120.0f;
 	const int numSteps = 120 * 10;
 
-	FILE* csv = fopen("sim_output_aba.csv", "w");
+	std::filesystem::create_directories("logs");
+	const char* csvPath = "logs/sim_output_aba.csv";
+	FILE* csv = fopen(csvPath, "w");
 	fprintf(csv,
 			"t,"
 			"q1,qd1,target1,tau_cmd1,tau_limit1,"
@@ -137,7 +140,7 @@ int main() {
 	}
 
 	fclose(csv);
-	printf("\nSimulation complete. Output written to sim_output_aba.csv\n");
-	printf("Visualise with: python3 visualize_featherstone.py sim_output_aba.csv\n");
+	printf("\nSimulation complete. Output written to %s\n", csvPath);
+	printf("Visualise with: python3 scripts/visualize_aba.py %s\n", csvPath);
 	return 0;
 }

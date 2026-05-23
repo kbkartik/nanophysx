@@ -1,7 +1,7 @@
 """
 visualize_aba.py — NanoPhysics ABA arm visualizer
 =================================================
-Reads sim_output_aba.csv from main_aba.cpp and shows:
+Reads logs/sim_output_aba.csv from main_aba_arm.cpp and shows:
   - 3 articulated links as oriented boxes
   - joint targets vs current angles
 
@@ -91,7 +91,7 @@ def make_ground(size=3.0):
 
 
 def main():
-    csv_path = sys.argv[1] if len(sys.argv) > 1 else "sim_output_aba.csv"
+    csv_path = sys.argv[1] if len(sys.argv) > 1 else "logs/sim_output_aba.csv"
     data = load_aba_csv(csv_path)
     print(f"Loaded {len(data)} ABA frames from {csv_path}")
 

@@ -1,7 +1,7 @@
 """
-visualize.py — NanoPhysics articulated-link visualizer
+visualize_maximal_articulation.py - NanoPhysics articulated-link visualizer
 ======================================================
-Reads sim_output.csv from main.cpp and shows:
+Reads logs/sim_output_maximal_articulation.csv from main_maximal_articulation.cpp and shows:
   - static base link
   - dynamic child link on revolute-x joint
   - motor target vs current angle
@@ -65,7 +65,7 @@ def make_ground(size=3.0):
 
 
 def main():
-    csv_path = sys.argv[1] if len(sys.argv) > 1 else "sim_output.csv"
+    csv_path = sys.argv[1] if len(sys.argv) > 1 else "logs/sim_output_maximal_articulation.csv"
     data = load_csv(csv_path)
     print(f"Loaded {len(data)} frames from {csv_path}")
 

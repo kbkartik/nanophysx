@@ -12,6 +12,7 @@
 // =============================================================================
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 #include "maximal_world.h"
 
@@ -51,7 +52,9 @@ int main() {
 	const float dt = 1.0f / 120.0f;
 	const int numSteps = 120 * 8;
 
-	FILE* csv = fopen("sim_output_maximal_articulation.csv", "w");
+	std::filesystem::create_directories("logs");
+	const char* csvPath = "logs/sim_output_maximal_articulation.csv";
+	FILE* csv = fopen(csvPath, "w");
 	fprintf(csv,
 			"t,bx,by,bz,bqw,bqx,bqy,bqz,cx,cy,cz,cqw,cqx,cqy,cqz,target,angle\n");
 
@@ -97,7 +100,7 @@ int main() {
 	}
 
 	fclose(csv);
-	printf("\nSimulation complete. Output written to sim_output_maximal_articulation.csv\n");
-	printf("Visualise with: python3 visualize_maximal_articulation.py sim_output_maximal_articulation.csv\n");
+	printf("\nSimulation complete. Output written to %s\n", csvPath);
+	printf("Visualise with: python3 scripts/visualize_maximal_articulation.py %s\n", csvPath);
 	return 0;
 }

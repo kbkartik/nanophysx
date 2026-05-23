@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -589,6 +590,10 @@ static bool writeRbdlSideBySideCsv(const char* path) {
 	ABAWorld nano = makeThreeLinkWorld();
 	RbdlSim rbdl = makeThreeLinkRbdlWorld();
 
+	const std::filesystem::path csvPath(path);
+	if (csvPath.has_parent_path()) {
+		std::filesystem::create_directories(csvPath.parent_path());
+	}
 	FILE* csv = std::fopen(path, "w");
 	if (!csv) {
 		return false;
@@ -765,19 +770,30 @@ static bool runTest(const char* name, TestFn fn) {
 	}
 }
 
+static std::string csvPathInLogs(const char* path) {
+	const std::filesystem::path requested(path);
+	if (requested.is_absolute()) {
+		return requested.string();
+	}
+	if (!requested.empty() && (*requested.begin()).string() == "logs") {
+		return requested.string();
+	}
+	return (std::filesystem::path("logs") / requested).string();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
 #ifdef NANO_HAVE_RBDL
 	if (argc >= 2 && std::string(argv[1]) == "--write-side-by-side-csv") {
 		// Reuse the test binary as a deterministic CSV exporter for visualization.
-		const char* path =
-			(argc >= 3) ? argv[2] : "logs/sim_output_rbdl_vs_nano.csv";
-		if (!writeRbdlSideBySideCsv(path)) {
-			std::fprintf(stderr, "Failed to write CSV: %s\n", path);
+		const std::string path =
+			csvPathInLogs((argc >= 3) ? argv[2] : "sim_output_rbdl_vs_nano.csv");
+		if (!writeRbdlSideBySideCsv(path.c_str())) {
+			std::fprintf(stderr, "Failed to write CSV: %s\n", path.c_str());
 			return 1;
 		}
-		std::printf("Wrote %s\n", path);
+		std::printf("Wrote %s\n", path.c_str());
 		return 0;
 	}
 #else

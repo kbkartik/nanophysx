@@ -270,13 +270,13 @@ These tests are enabled only when `NANO_HAVE_RBDL` is compiled in.
 
 ## Visualization Flow
 
-### `test_visualize_aba_vs_rbdl.py`
+### `visualize_aba_vs_rbdl.py`
 - Viewer file:
-  - [`test_visualize_aba_vs_rbdl.py`](test_visualize_aba_vs_rbdl.py)
+  - [`visualize_aba_vs_rbdl.py`](../scripts/visualize_aba_vs_rbdl.py)
 - Reads:
   - `logs/sim_output_rbdl_vs_nano.csv` by default
 - Can generate the CSV automatically:
-  - `python3 test_visualize_aba_vs_rbdl.py --generate`
+  - `python3 scripts/visualize_aba_vs_rbdl.py --generate`
   - This configures/builds `nanophysics_test_aba` in `build/` and runs
     `--write-side-by-side-csv`.
 - What it shows:

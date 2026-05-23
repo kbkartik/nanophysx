@@ -2,14 +2,14 @@
 visualize_mixed_contact.py - NanoPhysics mixed contact visualizer
 =================================================================
 
-Reads sim_output_mixed_contact.csv from nanophysics_mixed_contact and renders:
+Reads logs/sim_output_mixed_contact.csv from nanophysics_mixed_contact and renders:
   - one rigid box
-  - three ABA link boxes
+  - three articulation link boxes
   - the ground plane
   - contact counts and lambda diagnostics
 
 Usage:
-  python3 visualize_mixed_contact.py sim_output_mixed_contact.csv
+  python3 scripts/visualize_mixed_contact.py logs/sim_output_mixed_contact.csv
 """
 
 import csv
@@ -130,7 +130,7 @@ def make_ground(size=2.8):
 
 
 def main():
-    csv_path = sys.argv[1] if len(sys.argv) > 1 else "sim_output_mixed_contact.csv"
+    csv_path = sys.argv[1] if len(sys.argv) > 1 else "logs/sim_output_mixed_contact.csv"
     data = load_csv(csv_path)
     if not data:
         raise ValueError(f"No frames found in {csv_path}")

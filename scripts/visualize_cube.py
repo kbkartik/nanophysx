@@ -1,11 +1,11 @@
 """
-visualize.py — NanoPhysics 3D Visualiser
+visualize_cube.py - NanoPhysics cube visualizer
 =========================================
-Reads the CSV emitted by ./nanophysics (sim_output.csv) and renders an
+Reads the CSV emitted by ./nanophysics_cube (logs/sim_output.csv) and renders an
 animated 3D view of the falling cube using matplotlib.
 
 Usage:
-    python3 visualize.py sim_output.csv
+    python3 scripts/visualize_cube.py logs/sim_output.csv
 
 Dependencies:
     pip install matplotlib numpy
@@ -90,7 +90,7 @@ def load_csv(path):
 # Main
 # ─────────────────────────────────────────────────────────────────────────────
 def main():
-    csv_path = sys.argv[1] if len(sys.argv) > 1 else "sim_output.csv"
+    csv_path = sys.argv[1] if len(sys.argv) > 1 else "logs/sim_output.csv"
     data = load_csv(csv_path)
     print(f"Loaded {len(data)} frames from {csv_path}")
 

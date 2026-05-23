@@ -1,5 +1,5 @@
 // =============================================================================
-// main.cpp — NanoPhysics entry point
+// main_cube.cpp - cube drop demo
 // =============================================================================
 // Spawns a 1 kg cube 5 metres above the ground, runs a 5-second simulation at
 // 60 Hz, and writes the cube's state to stdout and a CSV file for
@@ -7,12 +7,13 @@
 //
 // Build:
 //   mkdir build && cd build && cmake .. && make
-//   ./nanophysics
+//   ./nanophysics_cube
 //
 // Visualise:
-//   python3 ../visualize.py sim_output.csv
+//   python3 scripts/visualize_cube.py logs/sim_output.csv
 // =============================================================================
 #include <cstdio>
+#include <filesystem>
 
 #include "world.h"
 
@@ -38,7 +39,9 @@ int main() {
 	const int numSteps = 60 * 5;	// 5 seconds of simulation
 
 	// ── Open CSV for the Python visualiser ───────────────────────────────────
-	FILE* csv = fopen("sim_output.csv", "w");
+	std::filesystem::create_directories("logs");
+	const char* csvPath = "logs/sim_output.csv";
+	FILE* csv = fopen(csvPath, "w");
 	fprintf(csv, "t,px,py,pz,qw,qx,qy,qz,vx,vy,vz\n");
 
 	printf("NanoPhysics — cube drop simulation\n");
@@ -74,7 +77,7 @@ int main() {
 	}
 
 	fclose(csv);
-	printf("\nSimulation complete. Output written to sim_output.csv\n");
-	printf("Visualise with:  python3 ../visualize.py sim_output.csv\n");
+	printf("\nSimulation complete. Output written to %s\n", csvPath);
+	printf("Visualise with:  python3 scripts/visualize_cube.py %s\n", csvPath);
 	return 0;
 }

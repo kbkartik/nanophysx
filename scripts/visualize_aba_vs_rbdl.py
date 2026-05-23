@@ -1,12 +1,12 @@
 """
-test_visualize_aba_vs_rbdl.py
-=============================
+visualize_aba_vs_rbdl.py
+========================
 
 Visualize a 3-link Nano ABA vs RBDL side-by-side simulation CSV.
 
 Usage:
-  python3 test_visualize_aba_vs_rbdl.py [logs/sim_output_rbdl_vs_nano.csv]
-  python3 test_visualize_aba_vs_rbdl.py --generate [logs/sim_output_rbdl_vs_nano.csv]
+  python3 scripts/visualize_aba_vs_rbdl.py [logs/sim_output_rbdl_vs_nano.csv]
+  python3 scripts/visualize_aba_vs_rbdl.py --generate [logs/sim_output_rbdl_vs_nano.csv]
 """
 
 import csv
@@ -109,7 +109,7 @@ def ensure_csv(csv_path, force_generate=False):
     if csv_path.exists() and not force_generate:
         return
 
-    repo_dir = Path(__file__).resolve().parent
+    repo_dir = Path(__file__).resolve().parent.parent
     build_dir = repo_dir / "build"
     binary = build_dir / "nanophysics_test_aba"
 
@@ -133,6 +133,12 @@ def ensure_csv(csv_path, force_generate=False):
     )
 
 
+def csv_path_in_logs(path):
+    if path.is_absolute() or (path.parts and path.parts[0] == "logs"):
+        return path
+    return Path("logs") / path
+
+
 def main():
     force_generate = False
     args = sys.argv[1:]
@@ -140,7 +146,7 @@ def main():
         force_generate = True
         args = args[1:]
 
-    csv_path = Path(args[0]) if args else Path("logs/sim_output_rbdl_vs_nano.csv")
+    csv_path = csv_path_in_logs(Path(args[0]) if args else Path("sim_output_rbdl_vs_nano.csv"))
     ensure_csv(csv_path, force_generate=force_generate)
     data = load_csv(csv_path)
     if not data:
