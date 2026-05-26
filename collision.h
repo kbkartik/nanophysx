@@ -80,7 +80,6 @@ inline ContactPoint makeGroundContact(const ContactBody& body,
 	contact.bodyB = makeStaticContactBody();
 	contact.pointWorld = pointWorld;
 	contact.normalWorld = Vec3(0.0f, 0.0f, 1.0f);
-	contact.contactToWorldR = buildContactToWorldR(contact.normalWorld);
 	contact.penetration = penetration;
 	return contact;
 }
@@ -227,7 +226,6 @@ inline ContactPoint makeObbContactPoint(const OrientedBox& a,
 	contact.bodyB = b.body;
 	contact.pointWorld = pointWorld;
 	contact.normalWorld = sat.normalWorld;
-	contact.contactToWorldR = buildContactToWorldR(contact.normalWorld);
 	contact.penetration = sat.penetration;
 	return contact;
 }

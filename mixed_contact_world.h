@@ -133,20 +133,20 @@ struct MixedContactWorld {
 		for (const ContactPoint& contact : contacts) {
 			lastDiagnostics.maxPenetration =
 				std::max(lastDiagnostics.maxPenetration, contact.penetration);
-			lastDiagnostics.totalLambda += contact.lambda;
+			lastDiagnostics.totalLambda += contact.normalLambda;
 			lastDiagnostics.maxLambda =
-				std::max(lastDiagnostics.maxLambda, contact.lambda);
+				std::max(lastDiagnostics.maxLambda, contact.normalLambda);
 
 			if (isArticulationGroundContact(contact)) {
-				lastDiagnostics.abaGroundLambda += contact.lambda;
+				lastDiagnostics.abaGroundLambda += contact.normalLambda;
 				lastDiagnostics.abaGroundMaxPenetration = std::max(
 					lastDiagnostics.abaGroundMaxPenetration, contact.penetration);
 			} else if (isRigidGroundContact(contact)) {
-				lastDiagnostics.boxGroundLambda += contact.lambda;
+				lastDiagnostics.boxGroundLambda += contact.normalLambda;
 				lastDiagnostics.boxGroundMaxPenetration = std::max(
 					lastDiagnostics.boxGroundMaxPenetration, contact.penetration);
 			} else if (isArticulationRigidContact(contact)) {
-				lastDiagnostics.abaBoxLambda += contact.lambda;
+				lastDiagnostics.abaBoxLambda += contact.normalLambda;
 				lastDiagnostics.abaBoxMaxPenetration =
 					std::max(lastDiagnostics.abaBoxMaxPenetration, contact.penetration);
 			}

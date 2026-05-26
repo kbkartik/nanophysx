@@ -15,7 +15,7 @@ struct CachedContactPoint {
 	Vec3 pointWorld = Vec3::Zero();
 
 	float penetration = 0.0f;
-	float lambda = 0.0f;
+	float normalLambda = 0.0f;
 	Vec3 tangentImpulseWorld = Vec3::Zero();
 	int lifeTime = 0;
 	bool matchedThisFrame = false;
@@ -128,10 +128,9 @@ makeCachedContactPoint(const ContactPoint& contact) {
 	cached.normalWorld = normalizedOrZero(contact.normalWorld);
 	cached.pointWorld = contact.pointWorld;
 	cached.penetration = contact.penetration;
-	cached.lambda = contact.lambda;
-	cached.tangentImpulseWorld =
-		contact.contactToWorldR *
-		Vec3(contact.tangentLambda0, contact.tangentLambda1, 0.0f);
+	cached.normalLambda = contact.normalLambda;
+	cached.tangentImpulseWorld = contact.tangent0World * contact.frictionLambda0 +
+								 contact.tangent1World * contact.frictionLambda1;
 	cached.lifeTime = 0;
 	cached.matchedThisFrame = true;
 	return cached;
@@ -154,9 +153,8 @@ makeCachedFrictionAnchor(const ContactPoint& contact) {
 	anchor.localPointA = bodyLocalPoint(contact.bodyA, bodyAPointWorld);
 	anchor.localPointB = bodyLocalPoint(contact.bodyB, bodyBPointWorld);
 	anchor.pointWorld = contact.pointWorld;
-	anchor.tangentImpulseWorld =
-		contact.contactToWorldR *
-		Vec3(contact.tangentLambda0, contact.tangentLambda1, 0.0f);
+	anchor.tangentImpulseWorld = contact.tangent0World * contact.frictionLambda0 +
+								 contact.tangent1World * contact.frictionLambda1;
 	return anchor;
 }
 
@@ -222,9 +220,8 @@ inline ContactPoint makeContactPointFromCached(
 	contact.bodyB = manifold.bodyB;
 	contact.pointWorld = point.pointWorld;
 	contact.normalWorld = point.normalWorld;
-	contact.contactToWorldR = buildContactToWorldR(contact.normalWorld);
 	contact.penetration = point.penetration;
-	contact.lambda = point.lambda * warmStartFactor;
+	contact.normalLambda = point.normalLambda * warmStartFactor;
 	contact.cacheManifoldIndex = manifoldIndex;
 	contact.cachePointIndex = pointIndex;
 	return contact;
@@ -569,16 +566,16 @@ struct ContactManifoldCache {
 		const int matchedPointIndex = findMatchingPoint(manifold, contact);
 		if (matchedPointIndex >= 0) {
 			CachedContactPoint& point = manifold.points[matchedPointIndex];
-			const float cachedLambda = point.lambda;
+			const float cachedNormalLambda = point.normalLambda;
 			const Vec3 cachedTangentImpulseWorld = point.tangentImpulseWorld;
 			const int cachedLifeTime = point.lifeTime;
 
 			point = makeCachedContactPoint(contact);
-			point.lambda = cachedLambda;
+			point.normalLambda = cachedNormalLambda;
 			point.tangentImpulseWorld = cachedTangentImpulseWorld;
 			point.lifeTime = cachedLifeTime + 1;
 
-			contact.lambda = cachedLambda * warmStartFactor;
+			contact.normalLambda = cachedNormalLambda * warmStartFactor;
 			contact.cacheManifoldIndex = manifoldIndex;
 			contact.cachePointIndex = matchedPointIndex;
 			return;
@@ -587,14 +584,14 @@ struct ContactManifoldCache {
 		const int insertIndex =
 			choosePointSlotForInsert(manifold, contact.penetration);
 		if (insertIndex < 0) {
-			contact.lambda = 0.0f;
+			contact.normalLambda = 0.0f;
 			contact.cacheManifoldIndex = -1;
 			contact.cachePointIndex = -1;
 			return;
 		}
 
 		CachedContactPoint point = makeCachedContactPoint(contact);
-		point.lambda = 0.0f;
+		point.normalLambda = 0.0f;
 		point.tangentImpulseWorld = Vec3::Zero();
 
 		if (insertIndex == static_cast<int>(manifold.points.size())) {
@@ -603,7 +600,7 @@ struct ContactManifoldCache {
 			manifold.points[insertIndex] = point;
 		}
 
-		contact.lambda = 0.0f;
+		contact.normalLambda = 0.0f;
 		contact.cacheManifoldIndex = manifoldIndex;
 		contact.cachePointIndex = insertIndex;
 	}
@@ -623,7 +620,7 @@ struct ContactManifoldCache {
 				}
 
 				if (!refreshCachedContactPoint(manifold, point, breakingThreshold)) {
-					point.lambda = 0.0f;
+					point.normalLambda = 0.0f;
 					point.tangentImpulseWorld = Vec3::Zero();
 					continue;
 				}
@@ -660,11 +657,11 @@ struct ContactManifoldCache {
 	void applyWarmStart(std::vector<ContactPoint>& contacts) {
 		// Apply last frame's impulses before PGS iterations so resting contacts
 		// start near their converged solution. Tangent impulses are cached in
-		// world space and projected into the current contact frame here.
+		// world space and projected onto the current world tangent axes here.
 		for (ContactPoint& contact : contacts) {
-			Vec3 impulseContact(0.0f, 0.0f, contact.lambda);
+			Vec3 impulseWorld = contact.normalWorld * contact.normalLambda;
 
-			if (contact.lambda > 0.0f && contact.cacheManifoldIndex >= 0 &&
+			if (contact.normalLambda > 0.0f && contact.cacheManifoldIndex >= 0 &&
 				contact.cacheManifoldIndex < static_cast<int>(manifolds.size())) {
 				const ContactManifold& manifold = manifolds[contact.cacheManifoldIndex];
 				if (contact.cachePointIndex >= 0 &&
@@ -685,37 +682,38 @@ struct ContactManifoldCache {
 						}
 					}
 
-					const Vec3 tangentImpulseContact =
-						contact.contactToWorldR.transpose() * tangentImpulseWorld *
-						warmStartFactor;
+					const Vec3 scaledTangentImpulseWorld =
+						tangentImpulseWorld * warmStartFactor;
 					const float staticLimit =
-						std::max(0.0f, contact.muStatic * contact.lambda);
+						std::max(0.0f, contact.muStatic * contact.normalLambda);
 					const float dynamicLimit =
-						std::max(0.0f, contact.muDynamic * contact.lambda);
-					contact.tangentLambda0 = clampPGSFrictionImpulse(
-						tangentImpulseContact.x(), staticLimit, dynamicLimit);
-					contact.tangentLambda1 = clampPGSFrictionImpulse(
-						tangentImpulseContact.y(), staticLimit, dynamicLimit);
-					impulseContact.x() = contact.tangentLambda0;
-					impulseContact.y() = contact.tangentLambda1;
+						std::max(0.0f, contact.muDynamic * contact.normalLambda);
+					contact.frictionLambda0 = clampPGSFrictionImpulse(
+						dot(scaledTangentImpulseWorld, contact.tangent0World),
+						staticLimit, dynamicLimit);
+					contact.frictionLambda1 = clampPGSFrictionImpulse(
+						dot(scaledTangentImpulseWorld, contact.tangent1World),
+						staticLimit, dynamicLimit);
+					impulseWorld += contact.tangent0World * contact.frictionLambda0 +
+									contact.tangent1World * contact.frictionLambda1;
 				}
 			} else {
-				contact.tangentLambda0 = 0.0f;
-				contact.tangentLambda1 = 0.0f;
+				contact.frictionLambda0 = 0.0f;
+				contact.frictionLambda1 = 0.0f;
 			}
 
-			if (impulseContact.squaredNorm() > 0.0f) {
-				applyContactImpulse(contact, impulseContact);
+			if (impulseWorld.squaredNorm() > 0.0f) {
+				applyContactImpulse(contact, impulseWorld);
 			}
 		}
 	}
 
 	void applyNormalWarmStart(std::vector<ContactPoint>& contacts) {
 		for (ContactPoint& contact : contacts) {
-			contact.tangentLambda0 = 0.0f;
-			contact.tangentLambda1 = 0.0f;
-			if (contact.lambda > 0.0f) {
-				applyNormalContactImpulse(contact, contact.lambda);
+			contact.frictionLambda0 = 0.0f;
+			contact.frictionLambda1 = 0.0f;
+			if (contact.normalLambda > 0.0f) {
+				applyNormalContactImpulse(contact, contact.normalLambda);
 			}
 		}
 	}
@@ -728,7 +726,7 @@ struct ContactManifoldCache {
 			if (contact.cacheManifoldIndex == manifoldIndex &&
 				contact.cacheFrictionPatchIndex == patchIndex &&
 				contact.cacheFrictionAnchorIndex == anchorIndex) {
-				normalLambda += contact.lambda;
+				normalLambda += contact.normalLambda;
 			}
 		}
 		return normalLambda;
@@ -738,7 +736,7 @@ struct ContactManifoldCache {
 		std::vector<FrictionAnchorRef>& frictionAnchors,
 		const std::vector<ContactPoint>& contacts) const {
 		for (FrictionAnchorRef& anchorRef : frictionAnchors) {
-			anchorRef.contact.lambda = frictionAnchorNormalLambda(
+			anchorRef.contact.normalLambda = frictionAnchorNormalLambda(
 				contacts, anchorRef.manifoldIndex, anchorRef.patchIndex,
 				anchorRef.anchorIndex);
 		}
@@ -771,22 +769,25 @@ struct ContactManifoldCache {
 					anchorRef.contact.normalWorld = patch.normalWorld;
 					anchorRef.contact.muStatic = patch.muStatic;
 					anchorRef.contact.muDynamic = patch.muDynamic;
-					anchorRef.contact.lambda = normalLambda;
+					anchorRef.contact.normalLambda = normalLambda;
 
 					prepareContactPoint(anchorRef.contact, dt, 0.0f, 0.0f);
 					anchorRef.contact.bias = 0.0f;
 
-					const Vec3 warmStartImpulseContact =
-						anchorRef.contact.contactToWorldR.transpose() *
+					const Vec3 warmStartImpulseWorld =
 						anchor.tangentImpulseWorld * warmStartScale;
 					const float staticLimit =
 						std::max(0.0f, patch.muStatic * normalLambda);
 					const float dynamicLimit =
 						std::max(0.0f, patch.muDynamic * normalLambda);
-					anchorRef.contact.tangentLambda0 = clampPGSFrictionImpulse(
-						warmStartImpulseContact.x(), staticLimit, dynamicLimit);
-					anchorRef.contact.tangentLambda1 = clampPGSFrictionImpulse(
-						warmStartImpulseContact.y(), staticLimit, dynamicLimit);
+					anchorRef.contact.frictionLambda0 = clampPGSFrictionImpulse(
+						dot(warmStartImpulseWorld,
+							anchorRef.contact.tangent0World),
+						staticLimit, dynamicLimit);
+					anchorRef.contact.frictionLambda1 = clampPGSFrictionImpulse(
+						dot(warmStartImpulseWorld,
+							anchorRef.contact.tangent1World),
+						staticLimit, dynamicLimit);
 
 					frictionAnchors.push_back(anchorRef);
 				}
@@ -799,10 +800,13 @@ struct ContactManifoldCache {
 	void applyFrictionAnchorWarmStart(
 		std::vector<FrictionAnchorRef>& frictionAnchors) {
 		for (FrictionAnchorRef& anchorRef : frictionAnchors) {
-			const Vec3 impulseContact(anchorRef.contact.tangentLambda0,
-									  anchorRef.contact.tangentLambda1, 0.0f);
-			if (impulseContact.squaredNorm() > 0.0f) {
-				applyContactImpulse(anchorRef.contact, impulseContact);
+			const Vec3 impulseWorld =
+				anchorRef.contact.tangent0World *
+					anchorRef.contact.frictionLambda0 +
+				anchorRef.contact.tangent1World *
+					anchorRef.contact.frictionLambda1;
+			if (impulseWorld.squaredNorm() > 0.0f) {
+				applyContactImpulse(anchorRef.contact, impulseWorld);
 			}
 		}
 	}
@@ -832,10 +836,10 @@ struct ContactManifoldCache {
 			}
 
 			CachedContactPoint& point = manifold.points[contact.cachePointIndex];
-			point.lambda = contact.lambda;
+			point.normalLambda = contact.normalLambda;
 			point.tangentImpulseWorld =
-				contact.contactToWorldR *
-				Vec3(contact.tangentLambda0, contact.tangentLambda1, 0.0f);
+				contact.tangent0World * contact.frictionLambda0 +
+				contact.tangent1World * contact.frictionLambda1;
 			point.penetration = contact.penetration;
 			point.pointWorld = contact.pointWorld;
 			point.normalWorld = contact.normalWorld;
@@ -854,8 +858,8 @@ struct ContactManifoldCache {
 			}
 
 			patch.anchors[contact.cacheFrictionAnchorIndex].tangentImpulseWorld +=
-				contact.contactToWorldR *
-				Vec3(contact.tangentLambda0, contact.tangentLambda1, 0.0f);
+				contact.tangent0World * contact.frictionLambda0 +
+				contact.tangent1World * contact.frictionLambda1;
 		}
 	}
 
@@ -891,9 +895,10 @@ struct ContactManifoldCache {
 			}
 
 			patch.anchors[anchorRef.anchorIndex].tangentImpulseWorld =
-				anchorRef.contact.contactToWorldR *
-				Vec3(anchorRef.contact.tangentLambda0,
-					 anchorRef.contact.tangentLambda1, 0.0f);
+				anchorRef.contact.tangent0World *
+					anchorRef.contact.frictionLambda0 +
+				anchorRef.contact.tangent1World *
+					anchorRef.contact.frictionLambda1;
 		}
 	}
 
