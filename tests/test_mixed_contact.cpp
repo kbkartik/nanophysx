@@ -34,7 +34,7 @@ static int cachedPointCount(const ContactManifoldCache& cache) {
 static bool hasPersistentCachedPoint(const ContactManifoldCache& cache) {
 	for (const ContactManifold& manifold : cache.manifolds) {
 		for (const CachedContactPoint& point : manifold.points) {
-			if (point.lifeTime > 1) {
+			if (point.lifetime > 1) {
 				return true;
 			}
 		}
@@ -45,7 +45,7 @@ static bool hasPersistentCachedPoint(const ContactManifoldCache& cache) {
 static bool hasPersistentFrictionPatch(const ContactManifoldCache& cache) {
 	for (const ContactManifold& manifold : cache.manifolds) {
 		for (const CachedFrictionPatch& patch : manifold.frictionPatches) {
-			if (patch.lifeTime > 1 && patch.anchorCount > 0) {
+			if (patch.lifetime > 1 && patch.anchorCount > 0) {
 				return true;
 			}
 		}
@@ -63,9 +63,35 @@ static int cachedFrictionAnchorCount(const ContactManifoldCache& cache) {
 	return count;
 }
 
-static MixedContactWorld makeSlidingBoxWorld(float staticFriction,
-											 float dynamicFriction,
-											 float horizontalMomentum) {
+static Mat3 contactLinkKDirect(ABAWorld& articulation, int linkId, const ContactPoint& contact) {
+	const Transform3& linkPose = articulation.linkPoseWorld[linkId];
+	const Mat3 worldToLinkR = quatToMat3(linkPose.q.conjugate());
+	const Vec3 worldOriginToLinkOriginInLink = worldToLinkR * (linkPose.p - contact.pointWorld);
+
+	return articulation.compMultibodyKi(linkId, worldToLinkR, worldOriginToLinkOriginInLink);
+}
+
+static float nanoNormalEffectiveMassDirect(
+    ABAWorld& articulation, int linkId, const ContactPoint& contact) {
+	const Vec3 normal = normalizedOrZero(contact.normalWorld);
+	if (normal.squaredNorm() == 0.0f) {
+		return 0.0f;
+	}
+
+	const Mat3 K = contactLinkKDirect(articulation, linkId, contact);
+	return dot(normal, K * normal);
+}
+
+static float physxStyleNormalEffectiveMassCached(const ABAWorld& articulation,
+    int linkId,
+    const ContactPoint& contact,
+    const std::vector<ABAWorld::TestImpulseResponse>& responses) {
+	return articulation.computePhysxStyleNormalEffectiveMassFromCache(
+	    linkId, contact.pointWorld, contact.normalWorld, responses);
+}
+
+static MixedContactWorld makeSlidingBoxWorld(
+    float staticFriction, float dynamicFriction, float horizontalMomentum) {
 	MixedContactWorld world;
 	world.staticFriction = staticFriction;
 	world.dynamicFriction = dynamicFriction;
@@ -75,10 +101,11 @@ static MixedContactWorld makeSlidingBoxWorld(float staticFriction,
 	return world;
 }
 
-static float runSlidingBox(float staticFriction, float dynamicFriction,
-						   int frames, MixedContactWorld* outWorld = nullptr) {
-	MixedContactWorld world =
-		makeSlidingBoxWorld(staticFriction, dynamicFriction, 6.0f);
+static float runSlidingBox(float staticFriction,
+    float dynamicFriction,
+    int frames,
+    MixedContactWorld* outWorld = nullptr) {
+	MixedContactWorld world = makeSlidingBoxWorld(staticFriction, dynamicFriction, 6.0f);
 	const float dt = 1.0f / 120.0f;
 	for (int i = 0; i < frames; ++i) {
 		world.step(dt, 10);
@@ -91,14 +118,12 @@ static float runSlidingBox(float staticFriction, float dynamicFriction,
 	return horizontalMomentum;
 }
 
-static MixedRunSummary runMixedContactScenario(int frames,
-											   int solverIterations) {
+static MixedRunSummary runMixedContactScenario(int frames, int solverIterations) {
 	MixedContactWorld world = makeMixedContactDemoWorld();
 	MixedRunSummary summary;
 
 	const float dt = 1.0f / 120.0f;
-	const float initialHorizontalMomentum =
-		horizontalMomentumNorm(world.boxes[0]);
+	const float initialHorizontalMomentum = horizontalMomentumNorm(world.boxes[0]);
 
 	for (int step = 0; step < frames; ++step) {
 		const float t = step * dt;
@@ -108,28 +133,25 @@ static MixedRunSummary runMixedContactScenario(int frames,
 
 		world.step(dt, solverIterations);
 
-		summary.sawAbaBoxContact =
-			summary.sawAbaBoxContact || world.lastStats.abaBoxContacts > 0;
+		summary.sawAbaBoxContact = summary.sawAbaBoxContact || world.lastStats.abaBoxContacts > 0;
 		summary.sawAbaBoxLambda =
-			summary.sawAbaBoxLambda || world.lastDiagnostics.abaBoxLambda > 0.0f;
+		    summary.sawAbaBoxLambda || world.lastDiagnostics.abaBoxLambda > 0.0f;
 		summary.maxPenetration =
-			std::max(summary.maxPenetration, world.lastDiagnostics.maxPenetration);
+		    std::max(summary.maxPenetration, world.lastDiagnostics.maxPenetration);
 		summary.maxAbaBoxLambda =
-			std::max(summary.maxAbaBoxLambda, world.lastDiagnostics.abaBoxLambda);
-		summary.maxHorizontalMomentum = std::max(
-			summary.maxHorizontalMomentum, horizontalMomentumNorm(world.boxes[0]));
+		    std::max(summary.maxAbaBoxLambda, world.lastDiagnostics.abaBoxLambda);
+		summary.maxHorizontalMomentum =
+		    std::max(summary.maxHorizontalMomentum, horizontalMomentumNorm(world.boxes[0]));
 		assert(world.lastDiagnostics.frictionPatchCount >= 0);
 		assert(world.lastDiagnostics.frictionAnchorCount >= 0);
-		assert(world.lastDiagnostics.maxFrictionImpulse <=
-			   world.lastDiagnostics.totalFrictionImpulse + 1.0e-5f);
-		summary.maxCacheManifolds =
-			std::max(summary.maxCacheManifolds,
-					 static_cast<int>(world.contactManifoldCache.manifolds.size()));
+		assert(world.lastDiagnostics.maxFrictionImpulse
+		    <= world.lastDiagnostics.totalFrictionImpulse + 1.0e-5f);
+		summary.maxCacheManifolds = std::max(summary.maxCacheManifolds,
+		    static_cast<int>(world.contactManifoldCache.manifolds.size()));
 		summary.maxCachePoints =
-			std::max(summary.maxCachePoints, cachedPointCount(world.contactManifoldCache));
-		summary.sawPersistentCachedPoint =
-			summary.sawPersistentCachedPoint ||
-			hasPersistentCachedPoint(world.contactManifoldCache);
+		    std::max(summary.maxCachePoints, cachedPointCount(world.contactManifoldCache));
+		summary.sawPersistentCachedPoint = summary.sawPersistentCachedPoint
+		    || hasPersistentCachedPoint(world.contactManifoldCache);
 	}
 
 	summary.maxHorizontalMomentum -= initialHorizontalMomentum;
@@ -154,8 +176,9 @@ static void assertGroundedBoxProducesContact() {
 	assert(world.boxes[0].position.z() > 0.25f);
 
 	printf("grounded box: contacts=%d lambda=%.6f z=%.6f\n",
-		   world.lastStats.boxGroundContacts,
-		   world.lastDiagnostics.boxGroundLambda, world.boxes[0].position.z());
+	    world.lastStats.boxGroundContacts,
+	    world.lastDiagnostics.boxGroundLambda,
+	    world.boxes[0].position.z());
 }
 
 static void assertAbaBoxOverlapProducesImpulse() {
@@ -183,8 +206,58 @@ static void assertAbaBoxOverlapProducesImpulse() {
 	assert(world.boxes[0].linearMomentum.norm() > initialMomentum);
 
 	printf("aba-box: contacts=%d lambda=%.6f |P|=%.6f\n",
-		   world.lastStats.abaBoxContacts, world.lastDiagnostics.abaBoxLambda,
-		   world.boxes[0].linearMomentum.norm());
+	    world.lastStats.abaBoxContacts,
+	    world.lastDiagnostics.abaBoxLambda,
+	    world.boxes[0].linearMomentum.norm());
+}
+
+static void assertPhysxStyleNormalEffectiveMassMatchesDirectK() {
+	MixedContactWorld world = makeMixedContactDemoWorld();
+
+	world.articulation.forwardKinematics();
+	world.articulation.computeLinkVelocities();
+
+	RigidBody& box = world.boxes[0];
+	box.position = world.articulation.linkPoseWorld[2].p;
+	box.orientation = world.articulation.linkPoseWorld[2].q;
+	box.linearMomentum = Vec3::Zero();
+	box.angularMomentum = Vec3::Zero();
+	box.computeAuxiliaries();
+
+	std::vector<ContactPoint> contacts = world.generateContacts();
+	assert(world.lastStats.abaBoxContacts > 0);
+
+	std::vector<ABAWorld::TestImpulseResponse> responses;
+	world.articulation.computeTestImpulseResponses(responses);
+
+	float maxNormalError = 0.0f;
+	int compared = 0;
+	for (const ContactPoint& contact : contacts) {
+		if (contact.bodyA.type == ContactBodyType::ArticulationLink) {
+			const int linkId = contact.bodyA.linkId;
+			const float nanoMass =
+			    nanoNormalEffectiveMassDirect(world.articulation, linkId, contact);
+			const float physxMass =
+			    physxStyleNormalEffectiveMassCached(world.articulation, linkId, contact, responses);
+			maxNormalError = std::max(maxNormalError, std::abs(nanoMass - physxMass));
+			++compared;
+		}
+		if (contact.bodyB.type == ContactBodyType::ArticulationLink) {
+			const int linkId = contact.bodyB.linkId;
+			const float nanoMass =
+			    nanoNormalEffectiveMassDirect(world.articulation, linkId, contact);
+			const float physxMass =
+			    physxStyleNormalEffectiveMassCached(world.articulation, linkId, contact, responses);
+			maxNormalError = std::max(maxNormalError, std::abs(nanoMass - physxMass));
+			++compared;
+		}
+	}
+
+	assert(compared > 0);
+	assert(maxNormalError < 1.0e-4f);
+
+	printf(
+	    "physx-style normal effective mass: compared=%d maxErr=%.8f\n", compared, maxNormalError);
 }
 
 static void assertMixedShortRunRegression() {
@@ -200,9 +273,11 @@ static void assertMixedShortRunRegression() {
 	assert(summary.sawPersistentCachedPoint);
 
 	printf("short run: maxPen=%.6f maxAbaLam=%.6f dPh=%.6f cache=%d/%d\n",
-		   summary.maxPenetration, summary.maxAbaBoxLambda,
-		   summary.maxHorizontalMomentum, summary.maxCacheManifolds,
-		   summary.maxCachePoints);
+	    summary.maxPenetration,
+	    summary.maxAbaBoxLambda,
+	    summary.maxHorizontalMomentum,
+	    summary.maxCacheManifolds,
+	    summary.maxCachePoints);
 }
 
 static void assertSolverIterationConvergenceSignal() {
@@ -213,14 +288,12 @@ static void assertSolverIterationConvergenceSignal() {
 	assert(high.sawAbaBoxLambda);
 	assert(high.maxPenetration <= low.maxPenetration + 0.05f);
 
-	printf("iterations: lowMaxPen=%.6f highMaxPen=%.6f\n", low.maxPenetration,
-		   high.maxPenetration);
+	printf("iterations: lowMaxPen=%.6f highMaxPen=%.6f\n", low.maxPenetration, high.maxPenetration);
 }
 
 static void assertSlidingBoxSlowsWithFriction() {
 	MixedContactWorld world;
-	const float finalMomentum =
-		runSlidingBox(STATIC_FRICTION, DYNAMIC_FRICTION, 90, &world);
+	const float finalMomentum = runSlidingBox(STATIC_FRICTION, DYNAMIC_FRICTION, 90, &world);
 
 	assert(finalMomentum < 6.0f);
 	assert(world.lastDiagnostics.totalFrictionImpulse > 0.0f);
@@ -228,23 +301,21 @@ static void assertSlidingBoxSlowsWithFriction() {
 	assert(cachedFrictionAnchorCount(world.contactManifoldCache) > 0);
 
 	printf("sliding friction: finalPh=%.6f friction=%.6f anchors=%d\n",
-		   finalMomentum, world.lastDiagnostics.totalFrictionImpulse,
-		   cachedFrictionAnchorCount(world.contactManifoldCache));
+	    finalMomentum,
+	    world.lastDiagnostics.totalFrictionImpulse,
+	    cachedFrictionAnchorCount(world.contactManifoldCache));
 }
 
 static void assertZeroFrictionPreservesMoreHorizontalMotion() {
-	const float frictionalMomentum =
-		runSlidingBox(STATIC_FRICTION, DYNAMIC_FRICTION, 90);
+	const float frictionalMomentum = runSlidingBox(STATIC_FRICTION, DYNAMIC_FRICTION, 90);
 	MixedContactWorld zeroFrictionWorld;
-	const float zeroFrictionMomentum =
-		runSlidingBox(0.0f, 0.0f, 90, &zeroFrictionWorld);
+	const float zeroFrictionMomentum = runSlidingBox(0.0f, 0.0f, 90, &zeroFrictionWorld);
 
 	assert(zeroFrictionMomentum > frictionalMomentum);
 	assert(zeroFrictionWorld.lastDiagnostics.totalFrictionImpulse <= 1.0e-5f);
 	assert(zeroFrictionWorld.lastDiagnostics.maxFrictionImpulse <= 1.0e-5f);
 
-	printf("zero friction: with=%.6f zero=%.6f\n", frictionalMomentum,
-		   zeroFrictionMomentum);
+	printf("zero friction: with=%.6f zero=%.6f\n", frictionalMomentum, zeroFrictionMomentum);
 }
 
 static void assertTangentWarmStartPersistsOnAnchors() {
@@ -256,9 +327,9 @@ static void assertTangentWarmStartPersistsOnAnchors() {
 	assert(world.lastDiagnostics.totalFrictionImpulse > 0.0f);
 
 	printf("friction warm-start: patches=%d anchors=%d totalFriction=%.6f\n",
-		   world.lastDiagnostics.frictionPatchCount,
-		   world.lastDiagnostics.frictionAnchorCount,
-		   world.lastDiagnostics.totalFrictionImpulse);
+	    world.lastDiagnostics.frictionPatchCount,
+	    world.lastDiagnostics.frictionAnchorCount,
+	    world.lastDiagnostics.totalFrictionImpulse);
 }
 
 static void assertMixedFrictionRunStaysStable() {
@@ -279,14 +350,15 @@ static void assertMixedFrictionRunStaysStable() {
 	assert(world.lastDiagnostics.frictionAnchorCount >= 0);
 
 	printf("mixed friction stability: maxPen=%.6f lambda=%.6f friction=%.6f\n",
-		   world.lastDiagnostics.maxPenetration,
-		   world.lastDiagnostics.totalLambda,
-		   world.lastDiagnostics.totalFrictionImpulse);
+	    world.lastDiagnostics.maxPenetration,
+	    world.lastDiagnostics.totalLambda,
+	    world.lastDiagnostics.totalFrictionImpulse);
 }
 
 int main() {
 	assertGroundedBoxProducesContact();
 	assertAbaBoxOverlapProducesImpulse();
+	assertPhysxStyleNormalEffectiveMassMatchesDirectK();
 	assertMixedShortRunRegression();
 	assertSolverIterationConvergenceSignal();
 	assertSlidingBoxSlowsWithFriction();
