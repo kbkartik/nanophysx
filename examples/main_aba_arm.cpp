@@ -47,12 +47,11 @@ int main() {
 	l1.parent = -1;
 	l2.parent = 0;
 	l3.parent = 1;
-	l1.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3::Zero(),
-						 Vec3(0.0f, 0.0f, -0.45f));
-	l2.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.45f),
-						 Vec3(0.0f, 0.0f, -0.40f));
-	l3.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.40f),
-						 Vec3(0.0f, 0.0f, -0.32f));
+	l1.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3::Zero(), Vec3(0.0f, 0.0f, -0.45f));
+	l2.configureRevolute(
+	    Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.45f), Vec3(0.0f, 0.0f, -0.40f));
+	l3.configureRevolute(
+	    Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.40f), Vec3(0.0f, 0.0f, -0.32f));
 
 	world.addLink(l1);
 	world.addLink(l2);
@@ -89,12 +88,12 @@ int main() {
 	const char* csvPath = "logs/sim_output_aba.csv";
 	FILE* csv = fopen(csvPath, "w");
 	fprintf(csv,
-			"t,"
-			"q1,qd1,target1,tau_cmd1,tau_limit1,"
-			"q2,qd2,target2,tau_cmd2,tau_limit2,"
-			"q3,qd3,target3,tau_cmd3,tau_limit3,"
-			"l1x,l1y,l1z,l1qw,l1qx,l1qy,l1qz,"
-			"l2x,l2y,l2z,l2qw,l2qx,l2qy,l2qz\n");
+	    "t,"
+	    "q1,qd1,target1,tau_cmd1,tau_limit1,"
+	    "q2,qd2,target2,tau_cmd2,tau_limit2,"
+	    "q3,qd3,target3,tau_cmd3,tau_limit3,"
+	    "l1x,l1y,l1z,l1qw,l1qx,l1qy,l1qz,"
+	    "l2x,l2y,l2z,l2qw,l2qx,l2qy,l2qz\n");
 
 	printf("NanoPhysics — ABA reduced-coordinate arm\n");
 	printf("========================================\n");
@@ -118,21 +117,50 @@ int main() {
 		const auto& l3w = world.linkPoseWorld[2];
 
 		fprintf(csv,
-				"%.4f,"
-				"%.6f,%.6f,%.6f,%.6f,%.6f,"
-				"%.6f,%.6f,%.6f,%.6f,%.6f,"
-				"%.6f,%.6f,%.6f,%.6f,%.6f,"
-				"%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
-				"%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
-				"%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
-				t,
-				j1n.q, j1n.qd, j1n.targetQ, j1n.tauCmd, j1n.tauLimit,
-				j2n.q, j2n.qd, j2n.targetQ, j2n.tauCmd, j2n.tauLimit,
-				j3n.q, j3n.qd, j3n.targetQ, j3n.tauCmd, j3n.tauLimit,
-				l1w.p.x(), l1w.p.y(), l1w.p.z(), l1w.q.w(), l1w.q.x(), l1w.q.y(),
-				l1w.q.z(), l2w.p.x(), l2w.p.y(), l2w.p.z(), l2w.q.w(), l2w.q.x(),
-				l2w.q.y(), l2w.q.z(), l3w.p.x(), l3w.p.y(), l3w.p.z(), l3w.q.w(),
-				l3w.q.x(), l3w.q.y(), l3w.q.z());
+		    "%.4f,"
+		    "%.6f,%.6f,%.6f,%.6f,%.6f,"
+		    "%.6f,%.6f,%.6f,%.6f,%.6f,"
+		    "%.6f,%.6f,%.6f,%.6f,%.6f,"
+		    "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
+		    "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
+		    "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+		    t,
+		    j1n.q,
+		    j1n.qd,
+		    j1n.targetQ,
+		    j1n.tauCmd,
+		    j1n.tauLimit,
+		    j2n.q,
+		    j2n.qd,
+		    j2n.targetQ,
+		    j2n.tauCmd,
+		    j2n.tauLimit,
+		    j3n.q,
+		    j3n.qd,
+		    j3n.targetQ,
+		    j3n.tauCmd,
+		    j3n.tauLimit,
+		    l1w.p.x(),
+		    l1w.p.y(),
+		    l1w.p.z(),
+		    l1w.q.w(),
+		    l1w.q.x(),
+		    l1w.q.y(),
+		    l1w.q.z(),
+		    l2w.p.x(),
+		    l2w.p.y(),
+		    l2w.p.z(),
+		    l2w.q.w(),
+		    l2w.q.x(),
+		    l2w.q.y(),
+		    l2w.q.z(),
+		    l3w.p.x(),
+		    l3w.p.y(),
+		    l3w.p.z(),
+		    l3w.q.w(),
+		    l3w.q.x(),
+		    l3w.q.y(),
+		    l3w.q.z());
 
 		if (step % 40 == 0) {
 			printf("%-7.2f %-9.4f %-9.4f %-9.4f\n", t, j1n.q, j2n.q, j3n.q);

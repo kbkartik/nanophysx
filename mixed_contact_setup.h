@@ -1,6 +1,4 @@
-// =============================================================================
-// mixed_contact_setup.h - shared setup helpers for mixed contact demos/tests
-// =============================================================================
+// Shared setup helpers for mixed ABA/rigid-body contact demos and tests.
 #pragma once
 
 #include "mixed_contact_world.h"
@@ -38,12 +36,11 @@ inline ABAWorld makeThreeLinkContactArm() {
 	l1.parent = -1;
 	l2.parent = 0;
 	l3.parent = 1;
-	l1.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3::Zero(),
-						 Vec3(0.0f, 0.0f, -0.45f));
-	l2.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.45f),
-						 Vec3(0.0f, 0.0f, -0.40f));
-	l3.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.40f),
-						 Vec3(0.0f, 0.0f, -0.32f));
+	l1.configureRevolute(Vec3(1.0f, 0.0f, 0.0f), Vec3::Zero(), Vec3(0.0f, 0.0f, -0.45f));
+	l2.configureRevolute(
+	    Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.45f), Vec3(0.0f, 0.0f, -0.40f));
+	l3.configureRevolute(
+	    Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, -0.40f), Vec3(0.0f, 0.0f, -0.32f));
 
 	arm.addLink(l1);
 	arm.addLink(l2);
@@ -75,8 +72,7 @@ inline ABAWorld makeThreeLinkContactArm() {
 	return arm;
 }
 
-inline RigidBody makeGroundedContactBox(float mass = 2.0f,
-										float halfExtent = 0.35f) {
+inline RigidBody makeGroundedContactBox(float mass = 2.0f, float halfExtent = 0.35f) {
 	RigidBody box = makeCube(mass, halfExtent);
 	// Put the box exactly on the ground, slightly offset from the arm base.
 	box.position = Vec3(0.0f, -0.5f, halfExtent);

@@ -1,10 +1,9 @@
-// =============================================================================
-// maximal_articulation_solver.h — Maximal-coordinate solver utilities
-// =============================================================================
-// Joint solver for the maximal-coordinate articulated demo.
-// This path enforces the revolute joint with sequential impulses and does not
-// include box-ground contact handling.
-// =============================================================================
+/*
+Sequential-impulse joint solver for the maximal-coordinate articulation demo.
+
+This path enforces revolute joints through pivot, angular-lock, motor, and limit
+constraints. Box-ground contacts live in the separate contact solver path.
+*/
 #pragma once
 #include <algorithm>
 
@@ -15,16 +14,14 @@ static constexpr float JOINT_BAUMGARTE = 0.25f;
 static constexpr float JOINT_ANGULAR_BAUMGARTE = 0.2f;
 static constexpr float JOINT_LIMIT_BAUMGARTE = 0.25f;
 
-inline void applyLinearImpulseIfDynamic(RigidBody* body, const Vec3& impulse,
-										const Vec3& r) {
+inline void applyLinearImpulseIfDynamic(RigidBody* body, const Vec3& impulse, const Vec3& r) {
 	if (body->inverseMass == 0.0f)
 		return;
 	body->applyImpulse(impulse, r);
 	body->computeAuxiliaries();
 }
 
-inline void applyAngularImpulseIfDynamic(RigidBody* body,
-										 const Vec3& angularImpulse) {
+inline void applyAngularImpulseIfDynamic(RigidBody* body, const Vec3& angularImpulse) {
 	if (body->inverseMass == 0.0f)
 		return;
 	body->applyAngularImpulse(angularImpulse);
@@ -35,13 +32,9 @@ inline Mat3 invInertiaForSolve(const RigidBody* body) {
 	return (body->inverseMass == 0.0f) ? Mat3::Zero() : body->I_inv;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// resolveRevoluteJointXOneIteration
-//   One sequential-impulse iteration for a 1-DOF revolute joint around X.
-// ─────────────────────────────────────────────────────────────────────────────
-inline void resolveRevoluteJointXOneIteration(const RevoluteJointX& joint,
-											  std::vector<RigidBody>& bodies,
-											  float dt) {
+// One sequential-impulse iteration for a 1-DOF revolute joint around local X.
+inline void resolveRevoluteJointXOneIteration(
+    const RevoluteJointX& joint, std::vector<RigidBody>& bodies, float dt) {
 	RigidBody* a = &bodies[joint.parent];
 	RigidBody* b = &bodies[joint.child];
 
@@ -108,11 +101,10 @@ inline void resolveRevoluteJointXOneIteration(const RevoluteJointX& joint,
 	const float kMotor = dot(invIA * axisX, axisX) + dot(invIB * axisX, axisX);
 	if (kMotor > 1e-8f && joint.motorEnabled) {
 		const float omegaTarget =
-			joint.motorKp * (joint.motorTargetAngle - theta) - joint.motorKd * omega;
+		    joint.motorKp * (joint.motorTargetAngle - theta) - joint.motorKd * omega;
 		const float cDot = omega - omegaTarget;
 		float lambda = -cDot / kMotor;
-		lambda = std::max(-joint.maxMotorImpulse,
-						  std::min(joint.maxMotorImpulse, lambda));
+		lambda = std::max(-joint.maxMotorImpulse, std::min(joint.maxMotorImpulse, lambda));
 
 		const Vec3 angImpulse = axisX * lambda;
 		applyAngularImpulseIfDynamic(a, -angImpulse);
@@ -144,8 +136,9 @@ inline void resolveRevoluteJointXOneIteration(const RevoluteJointX& joint,
 }
 
 inline void solveJoints(std::vector<RigidBody>& bodies,
-						std::vector<RevoluteJointX>& joints, float dt,
-						int iterations = JOINT_SOLVER_ITERATIONS) {
+    std::vector<RevoluteJointX>& joints,
+    float dt,
+    int iterations = JOINT_SOLVER_ITERATIONS) {
 	for (int iter = 0; iter < iterations; ++iter)
 		for (const auto& joint : joints)
 			resolveRevoluteJointXOneIteration(joint, bodies, dt);

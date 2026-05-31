@@ -7,17 +7,16 @@
 
 #include "spatial_math.h"
 
-// -----------------------------------------------------------------------------
-// Shared reduced-coordinate articulation model.
-// Both solver variants build on the same joint/link representation:
-//   - rnea.h : inverse-dynamics based dense M(q) solve
-//   - aba.h  : articulated-body forward dynamics
-// -----------------------------------------------------------------------------
+/*
+Shared reduced-coordinate articulation state.
 
-inline SpatialVec spatialZeroAccelerationForceAtComFrame(float mass,
-														 const Vec3& gravity,
-														 const SpatialVec& v,
-														 const Mat3& I_body) {
+The link/joint representation is intentionally independent from the forward
+dynamics method, so ABA and any future dense inverse-dynamics path can share the
+same kinematics, transforms, and actuator/limit data.
+*/
+
+inline SpatialVec spatialZeroAccelerationForceAtComFrame(
+    float mass, const Vec3& gravity, const SpatialVec& v, const Mat3& I_body) {
 	const Vec3 gravityForce = -mass * gravity;
 	const Vec3 gyroscopicTorque = cross(spatialMotionAngular(v), I_body * spatialMotionAngular(v));
 	return makeSpatial(gravityForce, gyroscopicTorque);
@@ -30,15 +29,13 @@ inline SpatialMat spatialInertiaAtComFrame(float mass, const Mat3& I_body) {
 	return I;
 }
 
-inline SpatialVec spatialCoriolisAtComFrame(const SpatialVec& v_parent,
-											const SpatialVec& joint_velocity,
-											const Vec3& r_parent_to_child) {
+inline SpatialVec spatialCoriolisAtComFrame(
+    const SpatialVec& v_parent, const SpatialVec& joint_velocity, const Vec3& r_parent_to_child) {
 	const Vec3 w_parent = spatialMotionAngular(v_parent);
 	const Vec3 ang_coriolis = cross(w_parent, spatialMotionAngular(joint_velocity));
-	const Vec3 lin_coriolis =
-		cross(w_parent, cross(w_parent, r_parent_to_child)) +
-		2.0f * cross(w_parent, spatialMotionLinear(joint_velocity)) +
-		cross(spatialMotionAngular(joint_velocity), spatialMotionLinear(joint_velocity));
+	const Vec3 lin_coriolis = cross(w_parent, cross(w_parent, r_parent_to_child))
+	    + 2.0f * cross(w_parent, spatialMotionLinear(joint_velocity))
+	    + cross(spatialMotionAngular(joint_velocity), spatialMotionLinear(joint_velocity));
 	return makeSpatial(ang_coriolis, lin_coriolis);
 }
 
@@ -47,8 +44,7 @@ struct ReducedLink {
 	// Inertia about the COM/body frame, resolved in the link's principal axes.
 	Mat3 inertiaBody = Mat3::Identity();
 	Vec3 halfExtents = Vec3(0.1f, 0.1f, 0.3f);
-	SpatialMat isolatedSpatialInertia =
-		spatialInertiaAtComFrame(1.0f, Mat3::Identity());
+	SpatialMat isolatedSpatialInertia = spatialInertiaAtComFrame(1.0f, Mat3::Identity());
 
 	int parent = -1;
 
@@ -62,8 +58,7 @@ struct ReducedLink {
 	// Revolute motion subspace resolved in this link frame.
 	Vec3 axisTop = Vec3(1.0f, 0.0f, 0.0f);
 	Vec3 axisBottom = Vec3::Zero();
-	SpatialVec jointMotionSubspace = makeSpatial(Vec3(1.0f, 0.0f, 0.0f),
-												 Vec3::Zero());
+	SpatialVec jointMotionSubspace = makeSpatial(Vec3(1.0f, 0.0f, 0.0f), Vec3::Zero());
 
 	// Current relative transform from the parent COM frame to this link COM
 	// frame:
@@ -73,9 +68,10 @@ struct ReducedLink {
 	Quat rotParentComToChildCom = Quat::Identity();
 	Vec3 parentComToChildComInChild = Vec3::Zero();
 
-	void configureRevolute(const Vec3& jointAxis, const Vec3& parentComToJoint,
-						   const Vec3& jointToChildCom,
-						   const Quat& zeroRotParentComToChildCom = Quat::Identity()) {
+	void configureRevolute(const Vec3& jointAxis,
+	    const Vec3& parentComToJoint,
+	    const Vec3& jointToChildCom,
+	    const Quat& zeroRotParentComToChildCom = Quat::Identity()) {
 		this->zeroRotParentComToChildCom = zeroRotParentComToChildCom;
 		dVector = jointToChildCom;
 		eVector = parentComToJoint;
@@ -88,9 +84,8 @@ struct ReducedLink {
 		// First update the parent-COM -> child-COM rotation for the current joint
 		// angle, then build the parent COM -> child COM offset in the child frame.
 		rotParentComToChildCom =
-			(Quat(Eigen::AngleAxisf(-q, axisTop)) * zeroRotParentComToChildCom).normalized();
-		parentComToChildComInChild =
-			dVector + rotate(rotParentComToChildCom, eVector);
+		    (Quat(Eigen::AngleAxisf(-q, axisTop)) * zeroRotParentComToChildCom).normalized();
+		parentComToChildComInChild = dVector + rotate(rotParentComToChildCom, eVector);
 	}
 };
 
@@ -128,7 +123,7 @@ struct ReducedArticulation {
 	void addLink(const ReducedLink& link) {
 		links.push_back(link);
 		links.back().isolatedSpatialInertia =
-			spatialInertiaAtComFrame(links.back().mass, links.back().inertiaBody);
+		    spatialInertiaAtComFrame(links.back().mass, links.back().inertiaBody);
 		linkPoseWorld.push_back(identityTransform3());
 		linkTwistLocal.push_back(SpatialVec::Zero());
 	}
@@ -137,11 +132,19 @@ struct ReducedArticulation {
 		joints.push_back(joint);
 	}
 
-	void setJointTarget(int jointId, float targetQ) { joints[jointId].targetQ = targetQ; }
+	void setJointTarget(int jointId, float targetQ) {
+		joints[jointId].targetQ = targetQ;
+	}
 
-	int linkCount() const { return static_cast<int>(links.size()); }
-	int jointCount() const { return static_cast<int>(joints.size()); }
-	int dofCount() const { return linkCount(); }
+	int linkCount() const {
+		return static_cast<int>(links.size());
+	}
+	int jointCount() const {
+		return static_cast<int>(joints.size());
+	}
+	int dofCount() const {
+		return linkCount();
+	}
 
 	void updateRelativeLinkTransformationCaches() {
 		const int n = linkCount();
@@ -158,8 +161,7 @@ struct ReducedArticulation {
 			const ReducedLink& link = links[i];
 			const int parent = link.parent;
 			// parent < 0 means this link is attached directly to the fixed world/base.
-			const Transform3& T_wp =
-				(parent >= 0) ? linkPoseWorld[parent] : basePoseWorld;
+			const Transform3& T_wp = (parent >= 0) ? linkPoseWorld[parent] : basePoseWorld;
 
 			Transform3 T_wc = identityTransform3();
 			// T_wp.q is q_wp and rotParentComToChildCom is q_cp, so
@@ -180,17 +182,15 @@ struct ReducedArticulation {
 		for (int i = 0; i < num_links; ++i) {
 			const ReducedLink& link = links[i];
 			const int parent = link.parent;
-			const SpatialMat spatialTransParentToChild =
-				getSpatialTransformationMat(links[i].rotParentComToChildCom,
-											links[i].parentComToChildComInChild);
+			const SpatialMat spatialTransParentToChild = getSpatialTransformationMat(
+			    links[i].rotParentComToChildCom, links[i].parentComToChildComInChild);
 			// parent < 0 means this link inherits zero twist from the fixed world/base.
 			SpatialVec parentTwistInChild = SpatialVec::Zero();
 			if (parent >= 0) {
 				parentTwistInChild = spatialTransParentToChild * linkTwistLocal[parent];
 			}
 
-			linkTwistLocal[i] =
-				parentTwistInChild + joints[i].qd * link.jointMotionSubspace;
+			linkTwistLocal[i] = parentTwistInChild + joints[i].qd * link.jointMotionSubspace;
 		}
 	}
 
@@ -216,16 +216,12 @@ struct ReducedArticulation {
 		forwardKinematics();
 
 		const int parent = links[jointId].parent;
-		const Transform3& parentPose =
-			(parent >= 0) ? linkPoseWorld[parent] : basePoseWorld;
-		const Transform3 expectedChildPose =
-			compose(parentPose, jointRelativeTransform(jointId));
+		const Transform3& parentPose = (parent >= 0) ? linkPoseWorld[parent] : basePoseWorld;
+		const Transform3 expectedChildPose = compose(parentPose, jointRelativeTransform(jointId));
 		const Transform3& actualChildPose = linkPoseWorld[jointId];
 
-		const float positionError =
-			(expectedChildPose.p - actualChildPose.p).norm();
-		const float rotationAlignment =
-			std::abs(expectedChildPose.q.dot(actualChildPose.q));
+		const float positionError = (expectedChildPose.p - actualChildPose.p).norm();
+		const float rotationAlignment = std::abs(expectedChildPose.q.dot(actualChildPose.q));
 		const float rotationError = std::abs(1.0f - rotationAlignment);
 		return positionError + rotationError;
 	}

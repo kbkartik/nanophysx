@@ -1,14 +1,12 @@
-// =============================================================================
-// maximal_world.h — Maximal-coordinate simulation world
-// =============================================================================
-// PhysicsWorld owns maximal-coordinate rigid bodies and orchestrates each step.
-//
-// Step pipeline (Baraff section 3 — dydt / Compute_Force_and_Torque):
-//   1. Apply gravity:  F_gravity = M·g  (Baraff sec. 5.2, eq. 5-4)
-//   2. Integrate:  advance P, L → compute new v, ω, x, q
-//   3. Solve joints: sequential impulses (pivot + angular lock + motor/limits)
-//   4. Clear force/torque accumulators
-// =============================================================================
+/*
+PhysicsWorld owns maximal-coordinate rigid bodies and runs the articulated demo.
+
+Step pipeline:
+1. Apply gravity to dynamic bodies.
+2. Integrate momenta, recompute velocities, then advance pose.
+3. Solve revolute joints with sequential impulses.
+4. Clear accumulators so the next frame starts clean.
+*/
 #pragma once
 #include <vector>
 
@@ -19,27 +17,32 @@ struct PhysicsWorld {
 	std::vector<RigidBody> bodies;
 	std::vector<RevoluteJointX> joints;
 
-	void addBody(RigidBody b) { bodies.push_back(b); }
-	void addJoint(const RevoluteJointX& j) { joints.push_back(j); }
+	void addBody(RigidBody b) {
+		bodies.push_back(b);
+	}
+	void addJoint(const RevoluteJointX& j) {
+		joints.push_back(j);
+	}
 
-	// ── Advance simulation by dt seconds ─────────────────────────────────────
+	// Advance one simulation step.
 	void step(float dt) {
-		// 1. Apply gravity — F = M·g  (only to dynamic bodies)
-		//    Baraff section 5.2: "The net force Fg = M·g"
+		// Gravity is accumulated like any other force, and only dynamic bodies
+		// receive it.
 		for (auto& body : bodies) {
 			if (body.inverseMass > 0.0f)
 				body.applyForce(gravity * body.mass);
 		}
 
-		// 2. Integrate: forces/torques → updated P, L → v, ω → x, q
+		// Integration follows the maximal-coordinate state order: forces update
+		// momenta, momenta update velocities, velocities update pose.
 		for (auto& body : bodies)
 			body.integrate(dt);
 
-		// 3. Solve articulated joints
+		// Joint constraints are velocity corrections applied after unconstrained motion.
 		if (!joints.empty())
 			solveJoints(bodies, joints, dt);
 
-		// 4. Clear accumulators — gravity is re-accumulated fresh each step
+		// Gravity is re-accumulated fresh each step.
 		for (auto& body : bodies)
 			body.clearAccumulators();
 	}

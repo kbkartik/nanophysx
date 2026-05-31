@@ -55,15 +55,14 @@ int main() {
 	std::filesystem::create_directories("logs");
 	const char* csvPath = "logs/sim_output_maximal_articulation.csv";
 	FILE* csv = fopen(csvPath, "w");
-	fprintf(csv,
-			"t,bx,by,bz,bqw,bqx,bqy,bqz,cx,cy,cz,cqw,cqx,cqy,cqz,target,angle\n");
+	fprintf(csv, "t,bx,by,bz,bqw,bqx,bqy,bqz,cx,cy,cz,cqw,cqx,cqy,cqz,target,angle\n");
 
 	printf("NanoPhysics — revolute joint (X axis) demo\n");
 	printf("===========================================\n");
-	printf("%-7s %-10s %-10s %-10s %-9s\n", "t(s)", "target(rad)", "angle(rad)",
-		   "link_z(m)", "limit");
-	printf("%-7s %-10s %-10s %-10s %-9s\n", "-----", "----------", "---------",
-		   "---------", "-----");
+	printf(
+	    "%-7s %-10s %-10s %-10s %-9s\n", "t(s)", "target(rad)", "angle(rad)", "link_z(m)", "limit");
+	printf(
+	    "%-7s %-10s %-10s %-10s %-9s\n", "-----", "----------", "---------", "---------", "-----");
 
 	for (int step = 0; step < numSteps; ++step) {
 		const float t = step * dt;
@@ -75,27 +74,39 @@ int main() {
 		const RigidBody& baseNow = world.bodies[0];
 		const RigidBody& childNow = world.bodies[1];
 		const float angle = revoluteAngleX(world.joints[0], world.bodies);
-		const bool atLimit =
-			(angle <= world.joints[0].lowerAngle + 1e-2f) ||
-			(angle >= world.joints[0].upperAngle - 1e-2f);
+		const bool atLimit = (angle <= world.joints[0].lowerAngle + 1e-2f)
+		    || (angle >= world.joints[0].upperAngle - 1e-2f);
 
 		fprintf(csv,
-				"%.4f,"
-				"%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
-				"%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
-				"%.6f,%.6f\n",
-				t, baseNow.position.x(), baseNow.position.y(), baseNow.position.z(),
-				baseNow.orientation.w(), baseNow.orientation.x(),
-				baseNow.orientation.y(), baseNow.orientation.z(),
-				childNow.position.x(), childNow.position.y(), childNow.position.z(),
-				childNow.orientation.w(), childNow.orientation.x(),
-				childNow.orientation.y(), childNow.orientation.z(),
-				world.joints[0].motorTargetAngle, angle);
+		    "%.4f,"
+		    "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
+		    "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
+		    "%.6f,%.6f\n",
+		    t,
+		    baseNow.position.x(),
+		    baseNow.position.y(),
+		    baseNow.position.z(),
+		    baseNow.orientation.w(),
+		    baseNow.orientation.x(),
+		    baseNow.orientation.y(),
+		    baseNow.orientation.z(),
+		    childNow.position.x(),
+		    childNow.position.y(),
+		    childNow.position.z(),
+		    childNow.orientation.w(),
+		    childNow.orientation.x(),
+		    childNow.orientation.y(),
+		    childNow.orientation.z(),
+		    world.joints[0].motorTargetAngle,
+		    angle);
 
 		if (step % 40 == 0) {
-			printf("%-7.2f %-10.4f %-10.4f %-10.4f %-9s\n", t,
-				   world.joints[0].motorTargetAngle, angle, childNow.position.z(),
-				   atLimit ? "yes" : "no");
+			printf("%-7.2f %-10.4f %-10.4f %-10.4f %-9s\n",
+			    t,
+			    world.joints[0].motorTargetAngle,
+			    angle,
+			    childNow.position.z(),
+			    atLimit ? "yes" : "no");
 		}
 	}
 

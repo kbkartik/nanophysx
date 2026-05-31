@@ -28,15 +28,15 @@ int main() {
 
 	// Optional: give the cube a slight initial spin (set via angular momentum).
 	// L = I_body · ω₀   (angular velocity ω is a derived variable, not primary)
-	Vec3 omega0{0.5f, 0.2f, 0.3f};	// desired initial ω [rad/s]
+	Vec3 omega0{0.5f, 0.2f, 0.3f};  // desired initial ω [rad/s]
 	cube.angularMomentum = cube.I_body * omega0;
 	cube.computeAuxiliaries();
 
 	world.addBody(cube);
 
 	// ── Simulation parameters ─────────────────────────────────────────────────
-	const float dt = 1.0f / 60.0f;	// 60 Hz time step
-	const int numSteps = 60 * 5;	// 5 seconds of simulation
+	const float dt = 1.0f / 60.0f;  // 60 Hz time step
+	const int numSteps = 60 * 5;    // 5 seconds of simulation
 
 	// ── Open CSV for the Python visualiser ───────────────────────────────────
 	std::filesystem::create_directories("logs");
@@ -60,19 +60,26 @@ int main() {
 		const RigidBody& b = world.bodies[0];
 
 		// Write CSV row (every step — visualiser needs all data)
-		fprintf(csv, "%.4f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", t,
-				b.position.x(), b.position.y(), b.position.z(), b.orientation.w(),
-				b.orientation.x(), b.orientation.y(), b.orientation.z(),
-				b.linearVelocity.x(), b.linearVelocity.y(), b.linearVelocity.z());
+		fprintf(csv,
+		    "%.4f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+		    t,
+		    b.position.x(),
+		    b.position.y(),
+		    b.position.z(),
+		    b.orientation.w(),
+		    b.orientation.x(),
+		    b.orientation.y(),
+		    b.orientation.z(),
+		    b.linearVelocity.x(),
+		    b.linearVelocity.y(),
+		    b.linearVelocity.z());
 
 		// Print console summary every 0.5 s
 		if (step % 30 == 0) {
-			const char* status =
-				(b.position.z() < 0.52f && std::abs(b.linearVelocity.z()) < 0.1f)
-					? "resting"
-					: (b.position.z() < 5.0f ? "falling" : "spawn");
-			printf("%-8.2f  %-8.4f  %-8.4f  %s\n", t, b.position.z(),
-				   b.linearVelocity.z(), status);
+			const char* status = (b.position.z() < 0.52f && std::abs(b.linearVelocity.z()) < 0.1f)
+			    ? "resting"
+			    : (b.position.z() < 5.0f ? "falling" : "spawn");
+			printf("%-8.2f  %-8.4f  %-8.4f  %s\n", t, b.position.z(), b.linearVelocity.z(), status);
 		}
 	}
 

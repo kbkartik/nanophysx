@@ -1,11 +1,10 @@
-// =============================================================================
-// mixed_contact_world.h - ABA articulation + rigid boxes contact world
-// =============================================================================
-// This world gathers all contact rows into one PGS solve:
-//   - articulation links vs ground
-//   - rigid boxes vs ground
-//   - articulation links vs rigid boxes
-// =============================================================================
+/*
+MixedContactWorld demonstrates that all contact generators can emit the same
+ContactPoint rows and share one PGS solve.
+
+It gathers articulation-link contacts, rigid-box contacts, and articulation-vs-box
+contacts before solving them together through the manifold cache.
+*/
 #pragma once
 
 #include <algorithm>
@@ -61,18 +60,18 @@ inline bool isBodyArticulationLink(const ContactBody& body) {
 }
 
 inline bool isRigidGroundContact(const ContactPoint& contact) {
-	return (isBodyRigid(contact.bodyA) && isBodyStatic(contact.bodyB)) ||
-		   (isBodyStatic(contact.bodyA) && isBodyRigid(contact.bodyB));
+	return (isBodyRigid(contact.bodyA) && isBodyStatic(contact.bodyB))
+	    || (isBodyStatic(contact.bodyA) && isBodyRigid(contact.bodyB));
 }
 
 inline bool isArticulationGroundContact(const ContactPoint& contact) {
-	return (isBodyArticulationLink(contact.bodyA) && isBodyStatic(contact.bodyB)) ||
-		   (isBodyStatic(contact.bodyA) && isBodyArticulationLink(contact.bodyB));
+	return (isBodyArticulationLink(contact.bodyA) && isBodyStatic(contact.bodyB))
+	    || (isBodyStatic(contact.bodyA) && isBodyArticulationLink(contact.bodyB));
 }
 
 inline bool isArticulationRigidContact(const ContactPoint& contact) {
-	return (isBodyArticulationLink(contact.bodyA) && isBodyRigid(contact.bodyB)) ||
-		   (isBodyRigid(contact.bodyA) && isBodyArticulationLink(contact.bodyB));
+	return (isBodyArticulationLink(contact.bodyA) && isBodyRigid(contact.bodyB))
+	    || (isBodyRigid(contact.bodyA) && isBodyArticulationLink(contact.bodyB));
 }
 
 struct MixedContactWorld {
@@ -85,7 +84,9 @@ struct MixedContactWorld {
 	float staticFriction = STATIC_FRICTION;
 	float dynamicFriction = DYNAMIC_FRICTION;
 
-	void addBox(const RigidBody& box) { boxes.push_back(box); }
+	void addBox(const RigidBody& box) {
+		boxes.push_back(box);
+	}
 
 	void updateStats(const std::vector<ContactPoint>& contacts) {
 		// Stats are intentionally cheap counters for tests and CSV logging.
@@ -132,38 +133,35 @@ struct MixedContactWorld {
 
 		for (const ContactPoint& contact : contacts) {
 			lastDiagnostics.maxPenetration =
-				std::max(lastDiagnostics.maxPenetration, contact.penetration);
+			    std::max(lastDiagnostics.maxPenetration, contact.penetration);
 			lastDiagnostics.totalLambda += contact.normalLambda;
-			lastDiagnostics.maxLambda =
-				std::max(lastDiagnostics.maxLambda, contact.normalLambda);
+			lastDiagnostics.maxLambda = std::max(lastDiagnostics.maxLambda, contact.normalLambda);
 
 			if (isArticulationGroundContact(contact)) {
 				lastDiagnostics.abaGroundLambda += contact.normalLambda;
-				lastDiagnostics.abaGroundMaxPenetration = std::max(
-					lastDiagnostics.abaGroundMaxPenetration, contact.penetration);
+				lastDiagnostics.abaGroundMaxPenetration =
+				    std::max(lastDiagnostics.abaGroundMaxPenetration, contact.penetration);
 			} else if (isRigidGroundContact(contact)) {
 				lastDiagnostics.boxGroundLambda += contact.normalLambda;
-				lastDiagnostics.boxGroundMaxPenetration = std::max(
-					lastDiagnostics.boxGroundMaxPenetration, contact.penetration);
+				lastDiagnostics.boxGroundMaxPenetration =
+				    std::max(lastDiagnostics.boxGroundMaxPenetration, contact.penetration);
 			} else if (isArticulationRigidContact(contact)) {
 				lastDiagnostics.abaBoxLambda += contact.normalLambda;
 				lastDiagnostics.abaBoxMaxPenetration =
-					std::max(lastDiagnostics.abaBoxMaxPenetration, contact.penetration);
+				    std::max(lastDiagnostics.abaBoxMaxPenetration, contact.penetration);
 			}
 		}
 
 		for (const ContactManifold& manifold : contactManifoldCache.manifolds) {
-			lastDiagnostics.frictionPatchCount +=
-				static_cast<int>(manifold.frictionPatches.size());
+			lastDiagnostics.frictionPatchCount += static_cast<int>(manifold.frictionPatches.size());
 			for (const CachedFrictionPatch& patch : manifold.frictionPatches) {
 				lastDiagnostics.frictionAnchorCount += patch.anchorCount;
-				for (int anchorIndex = 0; anchorIndex < patch.anchorCount;
-					 ++anchorIndex) {
+				for (int anchorIndex = 0; anchorIndex < patch.anchorCount; ++anchorIndex) {
 					const float impulse =
-						patch.anchors[anchorIndex].tangentImpulseWorld.norm();
+					    patch.anchors[anchorIndex].cachedFrictionImpulseWorld.norm();
 					lastDiagnostics.totalFrictionImpulse += impulse;
 					lastDiagnostics.maxFrictionImpulse =
-						std::max(lastDiagnostics.maxFrictionImpulse, impulse);
+					    std::max(lastDiagnostics.maxFrictionImpulse, impulse);
 				}
 			}
 		}
@@ -175,14 +173,14 @@ struct MixedContactWorld {
 		}
 
 		if (articulation.dofCount() > 0) {
-			lastDiagnostics.lastJointQd =
-				articulation.joints[articulation.dofCount() - 1].qd;
+			lastDiagnostics.lastJointQd = articulation.joints[articulation.dofCount() - 1].qd;
 		}
 	}
 
-	void step(float dt, int solverIterations = SOLVER_ITERATIONS,
-			  float baumgarte = BAUMGARTE,
-			  float penetrationSlop = PENETRATION_SLOP) {
+	void step(float dt,
+	    int solverIterations = SOLVER_ITERATIONS,
+	    float baumgarte = BAUMGARTE,
+	    float penetrationSlop = PENETRATION_SLOP) {
 		articulation.gravity = gravity;
 
 		const int n = articulation.dofCount();
@@ -206,8 +204,7 @@ struct MixedContactWorld {
 		}
 
 		const Eigen::VectorXf tau = articulation.buildAppliedTau();
-		const Eigen::VectorXf qdd =
-			articulation.forwardDynamicsABA(qStart, qdStart, tau);
+		const Eigen::VectorXf qdd = articulation.forwardDynamicsABA(qStart, qdStart, tau);
 		articulation.integrateJointVelocities(qdd, dt);
 
 		for (RigidBody& box : boxes) {
@@ -224,8 +221,8 @@ struct MixedContactWorld {
 		}
 
 		std::vector<ContactPoint> contacts = generateContacts();
-		solvePGSContacts(contactManifoldCache, contacts, dt, solverIterations,
-						 baumgarte, penetrationSlop);
+		solvePGSContacts(
+		    contactManifoldCache, contacts, dt, solverIterations, baumgarte, penetrationSlop);
 		updateStats(contacts);
 		updateDiagnostics(contacts);
 

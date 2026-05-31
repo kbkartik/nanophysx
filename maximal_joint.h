@@ -1,6 +1,4 @@
-// =============================================================================
-// maximal_joint.h — Revolute joint helpers for maximal articulation
-// =============================================================================
+// Revolute joint data and frame helpers for maximal-coordinate articulation.
 #pragma once
 #include <vector>
 
@@ -26,10 +24,10 @@ struct RevoluteJointX {
 
 	// Motor settings (position target).
 	bool motorEnabled = true;
-	float motorTargetAngle = 0.0f;	// radians
-	float motorKp = 18.0f;			// target velocity gain from angle error
-	float motorKd = 3.5f;			// velocity damping
-	float maxMotorImpulse = 0.25f;	// impulse per solver iteration
+	float motorTargetAngle = 0.0f;  // radians
+	float motorKp = 18.0f;          // target velocity gain from angle error
+	float motorKd = 3.5f;           // velocity damping
+	float maxMotorImpulse = 0.25f;  // impulse per solver iteration
 
 	// Hard limits.
 	bool limitsEnabled = true;

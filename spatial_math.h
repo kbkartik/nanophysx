@@ -10,8 +10,12 @@ using Vec3 = Eigen::Vector3f;
 using Mat3 = Eigen::Matrix3f;
 using Quat = Eigen::Quaternionf;
 
-inline float dot(const Vec3& a, const Vec3& b) { return a.dot(b); }
-inline Vec3 cross(const Vec3& a, const Vec3& b) { return a.cross(b); }
+inline float dot(const Vec3& a, const Vec3& b) {
+	return a.dot(b);
+}
+inline Vec3 cross(const Vec3& a, const Vec3& b) {
+	return a.cross(b);
+}
 
 inline Vec3 normalizedOrZero(const Vec3& v) {
 	const float n2 = v.squaredNorm();
@@ -28,15 +32,21 @@ inline Mat3 inverseOrZero(const Mat3& m) {
 	return m.inverse();
 }
 
-inline Mat3 quatToMat3(const Quat& q) { return q.normalized().toRotationMatrix(); }
-inline Vec3 rotate(const Quat& q, const Vec3& v) { return q * v; }
+inline Mat3 quatToMat3(const Quat& q) {
+	return q.normalized().toRotationMatrix();
+}
+inline Vec3 rotate(const Quat& q, const Vec3& v) {
+	return q * v;
+}
 
 struct Transform3 {
 	Vec3 p = Vec3::Zero();
 	Quat q = Quat::Identity();
 };
 
-inline Transform3 identityTransform3() { return {}; }
+inline Transform3 identityTransform3() {
+	return {};
+}
 
 inline Vec3 transformPoint(const Transform3& t, const Vec3& x) {
 	return t.p + rotate(t.q, x);
@@ -75,11 +85,14 @@ using SpatialVec = Eigen::Matrix<float, 6, 1>;
 using SpatialMat = Eigen::Matrix<float, 6, 6>;
 using RowSpatialVec = Eigen::Matrix<float, 1, 6>;
 
-// Rotation / transform notation used by reduced-coordinate articulation:
-// - q_ab rotates vectors expressed in frame b into frame a.
-// - T_ab means "frame b relative to frame a".
-// - A vector named "...InChild" is resolved in the child frame.
-// With Eigen's quaternion convention, rotate(q_ab, v_b) returns v_a.
+/*
+Rotation / transform notation used by reduced-coordinate articulation:
+- q_ab rotates vectors expressed in frame b into frame a.
+- T_ab means "frame b relative to frame a".
+- A vector named "...InChild" is resolved in the child frame.
+
+With Eigen's quaternion convention, rotate(q_ab, v_b) returns v_a.
+*/
 
 inline SpatialVec makeSpatial(const Vec3& a, const Vec3& b) {
 	SpatialVec s;
@@ -95,10 +108,18 @@ inline SpatialVec makeSpatialForce(const Vec3& linear, const Vec3& angular) {
 	return makeSpatial(linear, angular);
 }
 
-inline Vec3 spatialMotionAngular(const SpatialVec& s) { return Vec3(s(0), s(1), s(2)); }
-inline Vec3 spatialMotionLinear(const SpatialVec& s) { return Vec3(s(3), s(4), s(5)); }
-inline Vec3 spatialForceLinear(const SpatialVec& s) { return Vec3(s(0), s(1), s(2)); }
-inline Vec3 spatialForceAngular(const SpatialVec& s) { return Vec3(s(3), s(4), s(5)); }
+inline Vec3 spatialMotionAngular(const SpatialVec& s) {
+	return Vec3(s(0), s(1), s(2));
+}
+inline Vec3 spatialMotionLinear(const SpatialVec& s) {
+	return Vec3(s(3), s(4), s(5));
+}
+inline Vec3 spatialForceLinear(const SpatialVec& s) {
+	return Vec3(s(0), s(1), s(2));
+}
+inline Vec3 spatialForceAngular(const SpatialVec& s) {
+	return Vec3(s(3), s(4), s(5));
+}
 
 inline float spatialDotProduct(const SpatialVec& a, const SpatialVec& b) {
 	return a.dot(b);
