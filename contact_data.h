@@ -1,0 +1,119 @@
+#pragma once
+
+#include <vector>
+
+#include "config.h"
+#include "spatial_math.h"
+
+struct ABAWorld;
+struct RigidBody;
+
+// Data shared by contact generation, manifold caching, and solver code.
+
+enum class ContactBodyType {
+	Static,
+	RigidBody,
+	ArticulationLink,
+};
+
+// Identifies the simulation object that receives a contact impulse.
+struct ContactBody {
+	ContactBodyType type = ContactBodyType::Static;
+
+	RigidBody* rigid = nullptr;
+
+	ABAWorld* articulation = nullptr;
+	int linkId = -1;
+};
+
+// A contact row stores geometry, material data, solver coefficients, and
+// accumulated impulses for one normal constraint and two tangent directions.
+struct ContactPoint {
+	// A positive normal impulse pushes bodyA along +normalWorld and bodyB along
+	// -normalWorld.
+	ContactBody bodyA;
+	ContactBody bodyB;
+
+	Vec3 pointWorld = Vec3::Zero();
+	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
+	Vec3 tangent0World = Vec3(1.0f, 0.0f, 0.0f);
+	Vec3 tangent1World = Vec3(0.0f, 1.0f, 0.0f);
+
+	float penetration = 0.0f;
+
+	// PGS stores accumulated impulses so each iteration can clamp the total and
+	// apply only the delta.
+	float normalLambda = 0.0f;
+	float frictionLambda0 = 0.0f;
+	float frictionLambda1 = 0.0f;
+
+	float muStatic = STATIC_FRICTION;
+	float muDynamic = DYNAMIC_FRICTION;
+
+	// K maps world-space impulse at pointWorld to velocity change at pointWorld.
+	Mat3 effectiveInvMassMatrixWorld = Mat3::Zero();
+	float effectiveInvMassNormal = 0.0f;
+
+	// Bias terms are target velocities: normal bias corrects penetration, while
+	// friction bias pulls persistent anchors together in the tangent plane.
+	float bias = 0.0f;
+	float frictionBias0 = 0.0f;
+	float frictionBias1 = 0.0f;
+
+	// Cache indices are -1 when this contact has no persistent manifold memory.
+	int cacheManifoldIndex = -1;
+	int cachePointIndex = -1;
+	int cacheFrictionPatchIndex = -1;
+	int cacheFrictionAnchorIndex = -1;
+};
+
+// Persistent normal-contact memory for one body-pair anchor.
+struct CachedContactPoint {
+	Vec3 localPointA = Vec3::Zero();
+	Vec3 localPointB = Vec3::Zero();
+	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
+	Vec3 pointWorld = Vec3::Zero();
+
+	float penetration = 0.0f;
+	float cachedNormalLambda = 0.0f;
+	int lifetime = 0;
+	bool matchedThisFrame = false;
+};
+
+// Persistent friction memory for one representative point in a friction patch.
+struct CachedFrictionAnchor {
+	Vec3 localPointA = Vec3::Zero();
+	Vec3 localPointB = Vec3::Zero();
+	Vec3 pointWorld = Vec3::Zero();
+	// Store friction memory as a world vector because tangent axes are rebuilt
+	// from the current contact normal each frame.
+	Vec3 cachedFrictionImpulseWorld = Vec3::Zero();
+};
+
+// A group of nearby contacts that share friction memory through up to two anchors.
+struct CachedFrictionPatch {
+	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
+	float muStatic = STATIC_FRICTION;
+	float muDynamic = DYNAMIC_FRICTION;
+	CachedFrictionAnchor anchors[2];
+	int anchorCount = 0;
+	int contactCount = 0;
+	int lifetime = 0;
+	bool matchedThisFrame = false;
+};
+
+// Persistent cache for one ordered body pair.
+struct ContactManifold {
+	ContactBody bodyA;
+	ContactBody bodyB;
+	std::vector<CachedContactPoint> points;
+	std::vector<CachedFrictionPatch> frictionPatches;
+};
+
+// Temporary solver row for persistent friction anchors.
+struct FrictionAnchorSolverRow {
+	ContactPoint contact;
+	int manifoldIndex = -1;
+	int patchIndex = -1;
+	int anchorIndex = -1;
+};
