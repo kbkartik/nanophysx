@@ -613,6 +613,81 @@ struct ContactManifoldCache {
 		return bestAnchorIndex;
 	}
 
+	// Patches with deeper contacts are solved first, matching PhysX's PCM patch
+	// prioritization rule in a compact form.
+	float maxPatchPenetration(
+	    const std::vector<int>& contactIndices, const std::vector<ContactPoint>& contacts) const {
+		if (contactIndices.empty()) {
+			return -1.0e30f;
+		}
+
+		float maxPenetration = contacts[contactIndices.front()].penetration;
+		for (int contactIndex : contactIndices) {
+			maxPenetration = std::max(maxPenetration, contacts[contactIndex].penetration);
+		}
+		return maxPenetration;
+	}
+
+	// Reorder friction patches and their assigned contact lists by max penetration.
+	void prioritizeFrictionPatches(ContactManifold& manifold,
+	    std::vector<std::vector<int>>& patchContactIndices,
+	    std::vector<ContactPoint>& contacts) const {
+		const int patchCount = static_cast<int>(manifold.frictionPatches.size());
+		if (patchCount <= 1) {
+			return;
+		}
+
+		std::vector<int> order(patchCount);
+		for (int patchIndex = 0; patchIndex < patchCount; ++patchIndex) {
+			order[patchIndex] = patchIndex;
+		}
+
+		std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+			return maxPatchPenetration(patchContactIndices[a], contacts)
+			    > maxPatchPenetration(patchContactIndices[b], contacts);
+		});
+
+		std::vector<CachedFrictionPatch> sortedPatches;
+		std::vector<std::vector<int>> sortedContactIndices;
+		sortedPatches.reserve(patchCount);
+		sortedContactIndices.reserve(patchCount);
+
+		for (int newIndex = 0; newIndex < patchCount; ++newIndex) {
+			const int oldIndex = order[newIndex];
+			sortedPatches.push_back(manifold.frictionPatches[oldIndex]);
+			sortedContactIndices.push_back(patchContactIndices[oldIndex]);
+		}
+
+		manifold.frictionPatches = sortedPatches;
+		patchContactIndices = sortedContactIndices;
+
+		for (int newIndex = 0; newIndex < patchCount; ++newIndex) {
+			for (int contactIndex : patchContactIndices[newIndex]) {
+				contacts[contactIndex].cacheFrictionPatchIndex = newIndex;
+			}
+		}
+	}
+
+	// Normal rows use the same patch priority as friction rows: within each
+	// manifold, contacts belonging to deeper patches are placed earlier.
+	void prioritizeContactRowsByPatch(std::vector<ContactPoint>& contacts) const {
+		std::stable_sort(
+		    contacts.begin(), contacts.end(), [](const ContactPoint& a, const ContactPoint& b) {
+			    const bool aHasPatch = a.cacheManifoldIndex >= 0 && a.cacheFrictionPatchIndex >= 0;
+			    const bool bHasPatch = b.cacheManifoldIndex >= 0 && b.cacheFrictionPatchIndex >= 0;
+			    if (aHasPatch != bHasPatch) {
+				    return aHasPatch;
+			    }
+			    if (!aHasPatch) {
+				    return false;
+			    }
+			    if (a.cacheManifoldIndex != b.cacheManifoldIndex) {
+				    return a.cacheManifoldIndex < b.cacheManifoldIndex;
+			    }
+			    return a.cacheFrictionPatchIndex < b.cacheFrictionPatchIndex;
+		    });
+	}
+
 	// Assign contacts to compatible patches, then rebuild each patch's representative anchors.
 	void updateFrictionPatches(std::vector<ContactPoint>& contacts) {
 		for (ContactManifold& manifold : manifolds) {
@@ -644,6 +719,8 @@ struct ContactManifoldCache {
 				patchContactIndices[patchIndex].push_back(contactIndex);
 			}
 
+			prioritizeFrictionPatches(manifold, patchContactIndices, contacts);
+
 			for (int patchIndex = 0; patchIndex < static_cast<int>(manifold.frictionPatches.size());
 			    ++patchIndex) {
 				CachedFrictionPatch& patch = manifold.frictionPatches[patchIndex];
@@ -653,6 +730,8 @@ struct ContactManifoldCache {
 				rebuildFrictionPatchAnchors(patch, patchContactIndices[patchIndex], contacts);
 			}
 		}
+
+		prioritizeContactRowsByPatch(contacts);
 	}
 
 	// Contact update entry point
