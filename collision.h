@@ -26,19 +26,19 @@ inline OrientedBox makeRigidBodyObb(RigidBody* body) {
 	OrientedBox box;
 	box.centerWorld = body->position;
 	box.boxToWorldR = quatToMat3(body->orientation);
-	box.halfExtents = body->halfExtents;
+	box.halfExtents = body->properties.halfExtents;
 	box.body = makeRigidContactBody(body);
 	return box;
 }
 
-inline OrientedBox makeArticulationLinkObb(ABAWorld* articulation, int linkId) {
-	const Transform3& linkPose = articulation->linkPoseWorld[linkId];
-	const ReducedLink& link = articulation->links[linkId];
+inline OrientedBox makeArticulationLinkObb(Articulation* articulation, int linkId) {
+	const Transform3& linkPose = articulation->links[linkId].poseWorld;
+	const Link& link = articulation->links[linkId];
 
 	OrientedBox box;
 	box.centerWorld = linkPose.p;
 	box.boxToWorldR = quatToMat3(linkPose.q);
-	box.halfExtents = link.halfExtents;
+	box.halfExtents = link.properties.halfExtents;
 	box.body = makeArticulationLinkContactBody(articulation, linkId);
 	return box;
 }
@@ -67,7 +67,7 @@ inline std::array<Vec3, 8> rigidBodyBoxWorldCorners(RigidBody* body) {
 	return boxWorldCorners(makeRigidBodyObb(body));
 }
 
-inline std::array<Vec3, 8> articulationLinkBoxWorldCorners(ABAWorld* articulation, int linkId) {
+inline std::array<Vec3, 8> articulationLinkBoxWorldCorners(Articulation* articulation, int linkId) {
 	return boxWorldCorners(makeArticulationLinkObb(articulation, linkId));
 }
 
@@ -77,6 +77,7 @@ inline ContactPoint makeGroundContact(
 	ContactPoint contact;
 	contact.bodyA = body;
 	contact.bodyB = makeStaticContactBody();
+	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
 	contact.pointWorld = pointWorld;
 	contact.normalWorld = Vec3(0.0f, 0.0f, 1.0f);
 	contact.penetration = penetration;
@@ -101,7 +102,7 @@ inline int generateBoxGroundContacts(RigidBody* box, std::vector<ContactPoint>& 
 }
 
 inline int generateArticulationLinkGroundContacts(
-    ABAWorld* articulation, int linkId, std::vector<ContactPoint>& contacts) {
+    Articulation* articulation, int linkId, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	const std::array<Vec3, 8> corners = articulationLinkBoxWorldCorners(articulation, linkId);
 
@@ -117,7 +118,8 @@ inline int generateArticulationLinkGroundContacts(
 	return numAdded;
 }
 
-inline int generateAbaGroundContacts(ABAWorld* articulation, std::vector<ContactPoint>& contacts) {
+inline int generateAbaGroundContacts(
+    Articulation* articulation, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
 		numAdded += generateArticulationLinkGroundContacts(articulation, linkId, contacts);
@@ -136,7 +138,7 @@ inline float obbProjectedRadius(const OrientedBox& box, const Vec3& axisWorld) {
 }
 
 inline bool pointInsideObb(
-    const Vec3& pointWorld, const OrientedBox& box, float tolerance = 1.0e-4f) {
+    const Vec3& pointWorld, const OrientedBox& box, float tolerance = POINT_INSIDE_OBB_TOLERANCE) {
 	const Vec3 pointLocal = box.boxToWorldR.transpose() * (pointWorld - box.centerWorld);
 	return std::abs(pointLocal.x()) <= box.halfExtents.x() + tolerance
 	    && std::abs(pointLocal.y()) <= box.halfExtents.y() + tolerance
@@ -155,7 +157,7 @@ inline Vec3 supportPoint(const OrientedBox& box, const Vec3& directionWorld) {
 inline bool testObbSatAxis(
     const OrientedBox& a, const OrientedBox& b, const Vec3& axisCandidate, ObbSatResult& best) {
 	const float axisLen2 = axisCandidate.squaredNorm();
-	if (axisLen2 < 1.0e-12f) {
+	if (axisLen2 < MIN_SAT_AXIS_SQUARED_NORM) {
 		return true;
 	}
 
@@ -207,6 +209,7 @@ inline ContactPoint makeObbContactPoint(
 	ContactPoint contact;
 	contact.bodyA = a.body;
 	contact.bodyB = b.body;
+	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
 	contact.pointWorld = pointWorld;
 	contact.normalWorld = sat.normalWorld;
 	contact.penetration = sat.penetration;
@@ -251,13 +254,13 @@ inline int generateObbContacts(
 }
 
 inline int generateArticulationLinkBoxContacts(
-    ABAWorld* articulation, int linkId, RigidBody* box, std::vector<ContactPoint>& contacts) {
+    Articulation* articulation, int linkId, RigidBody* box, std::vector<ContactPoint>& contacts) {
 	return generateObbContacts(
 	    makeArticulationLinkObb(articulation, linkId), makeRigidBodyObb(box), contacts);
 }
 
 inline int generateAbaBoxContacts(
-    ABAWorld* articulation, RigidBody* box, std::vector<ContactPoint>& contacts) {
+    Articulation* articulation, RigidBody* box, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
 		numAdded += generateArticulationLinkBoxContacts(articulation, linkId, box, contacts);

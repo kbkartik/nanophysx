@@ -5,7 +5,7 @@
 #include "config.h"
 #include "spatial_math.h"
 
-struct ABAWorld;
+struct Articulation;
 struct RigidBody;
 
 // Data shared by contact generation, manifold caching, and solver code.
@@ -22,7 +22,7 @@ struct ContactBody {
 
 	RigidBody* rigid = nullptr;
 
-	ABAWorld* articulation = nullptr;
+	Articulation* articulation = nullptr;
 	int linkId = -1;
 };
 
@@ -44,11 +44,13 @@ struct ContactPoint {
 	// PGS stores accumulated impulses so each iteration can clamp the total and
 	// apply only the delta.
 	float normalLambda = 0.0f;
+	float maxNormalImpulse = MAX_CONTACT_IMPULSE;
 	float frictionLambda0 = 0.0f;
 	float frictionLambda1 = 0.0f;
 
 	float muStatic = STATIC_FRICTION;
 	float muDynamic = DYNAMIC_FRICTION;
+	float restitution = RESTITUTION;
 
 	// K maps world-space impulse at pointWorld to velocity change at pointWorld.
 	Mat3 effectiveInvMassMatrixWorld = Mat3::Zero();
@@ -57,6 +59,11 @@ struct ContactPoint {
 	// Bias terms are target velocities: normal bias corrects penetration, while
 	// friction bias pulls persistent anchors together in the tangent plane.
 	float bias = 0.0f;
+	// Restitution is computed once from the pre-solver closing velocity. Position
+	// iterations use the larger of bounce and penetration targets; velocity
+	// iterations retain only the bounce target.
+	float restitutionTargetVelocity = 0.0f;
+	float normalTargetVelocity = 0.0f;
 	float frictionBias0 = 0.0f;
 	float frictionBias1 = 0.0f;
 

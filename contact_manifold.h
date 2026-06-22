@@ -80,7 +80,7 @@ inline Vec3 bodyLocalPoint(const ContactBody& body, const Vec3& pointWorld) {
 		}
 
 		case ContactBodyType::ArticulationLink: {
-			const Transform3& linkPose = body.articulation->linkPoseWorld[body.linkId];
+			const Transform3& linkPose = body.articulation->links[body.linkId].poseWorld;
 			const Mat3 worldToLinkR = quatToMat3(linkPose.q.conjugate());
 			return worldToLinkR * (pointWorld - linkPose.p);
 		}
@@ -99,7 +99,7 @@ inline Vec3 bodyWorldPoint(const ContactBody& body, const Vec3& pointLocal) {
 			return body.rigid->position + rotate(body.rigid->orientation, pointLocal);
 
 		case ContactBodyType::ArticulationLink: {
-			const Transform3& linkPose = body.articulation->linkPoseWorld[body.linkId];
+			const Transform3& linkPose = body.articulation->links[body.linkId].poseWorld;
 			return transformPoint(linkPose, pointLocal);
 		}
 	}
@@ -205,6 +205,7 @@ inline ContactPoint makeContactPointFromCached(const ContactManifold& manifold,
 	ContactPoint contact;
 	contact.bodyA = manifold.bodyA;
 	contact.bodyB = manifold.bodyB;
+	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
 	contact.pointWorld = point.pointWorld;
 	contact.normalWorld = point.normalWorld;
 	contact.penetration = point.penetration;
@@ -221,24 +222,24 @@ struct ContactManifoldCache {
 
 	// Maximum local-anchor drift allowed when matching a generated contact to
 	// a cached contact point from the previous frame.
-	float matchDistance = 0.05f;
+	float matchDistance = CONTACT_MATCH_DISTANCE;
 	// Smaller drift limit for keeping an unmatched cached point alive. If a
 	// point no longer refreshes within this distance, it is discarded.
-	float breakingThreshold = 0.03f;
+	float breakingThreshold = CONTACT_BREAKING_THRESHOLD;
 	// Minimum normal agreement for reusing a cached contact point. Lower values
 	// would reuse impulses across sharper changes in contact orientation.
-	float minNormalDot = 0.95f;
+	float minNormalDot = CONTACT_MIN_NORMAL_DOT;
 	// Friction patches are stricter: tangent impulses are very direction
 	// dependent, so we only reuse them when the patch normal barely changed.
-	float minFrictionPatchNormalDot = 0.999f;
+	float minFrictionPatchNormalDot = FRICTION_PATCH_MIN_NORMAL_DOT;
 	// Cached impulses are damped before warm starting so stale values do not
 	// fully apply to the new frame.
-	float warmStartFactor = 0.85f;
+	float warmStartFactor = CONTACT_WARM_START_FACTOR;
 	// Positional friction bias pulls persistent anchor pairs together in the
 	// tangent plane, similar to PhysX strong friction anchors.
-	float frictionAnchorBiasFactor = 1.0f;
+	float frictionAnchorBiasFactor = FRICTION_ANCHOR_BIAS_FACTOR;
 	// Four points is the common solver-friendly cap for a convex contact manifold.
-	int maxPointsPerManifold = 4;
+	int maxPointsPerManifold = MAX_POINTS_PER_CONTACT_MANIFOLD;
 	int frameIndex = 0;
 
 	// Manifold lookup is by exact ordered body pair.
@@ -411,7 +412,7 @@ struct ContactManifoldCache {
 	// Friction patches only share contacts with effectively identical material coefficients.
 	bool sameFrictionCoefficients(
 	    float aStatic, float aDynamic, float bStatic, float bDynamic) const {
-		constexpr float frictionEps = 1.0e-5f;
+		constexpr float frictionEps = FRICTION_PATCH_POSITION_EPSILON;
 		return std::abs(aStatic - bStatic) <= frictionEps
 		    && std::abs(aDynamic - bDynamic) <= frictionEps;
 	}
@@ -765,6 +766,8 @@ struct ContactManifoldCache {
 			// these normal contact rows, so start each contact's tangent lambdas clean.
 			contact.frictionLambda0 = 0.0f;
 			contact.frictionLambda1 = 0.0f;
+			contact.normalLambda =
+			    std::clamp(contact.normalLambda, 0.0f, std::max(0.0f, contact.maxNormalImpulse));
 			if (contact.normalLambda > 0.0f) {
 				applyContactImpulse(contact, contact.normalWorld * contact.normalLambda);
 			}

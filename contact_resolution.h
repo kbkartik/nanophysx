@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "aba.h"
@@ -44,7 +45,7 @@ inline void buildWorldTangents(const Vec3& normalWorld,
 	// Prefer a tangent aligned with current slip velocity when possible. This
 	// makes cached tangent impulses project more predictably frame to frame.
 	Vec3 x = tangentHintWorld - n * dot(n, tangentHintWorld);
-	if (x.squaredNorm() <= 1.0e-4f) {
+	if (x.squaredNorm() <= MIN_TANGENT_SQUARED_NORM) {
 		const Vec3 fallback =
 		    (std::abs(n.z()) < 0.9f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(1.0f, 0.0f, 0.0f);
 		x = cross(fallback, n);
@@ -69,12 +70,32 @@ inline ContactBody makeRigidContactBody(RigidBody* rigid) {
 	return body;
 }
 
-inline ContactBody makeArticulationLinkContactBody(ABAWorld* articulation, int linkId) {
+inline ContactBody makeArticulationLinkContactBody(Articulation* articulation, int linkId) {
 	ContactBody body;
 	body.type = ContactBodyType::ArticulationLink;
 	body.articulation = articulation;
 	body.linkId = linkId;
 	return body;
+}
+
+inline float bodyMaxContactImpulse(const ContactBody& body) {
+	switch (body.type) {
+		case ContactBodyType::Static:
+			return std::numeric_limits<float>::infinity();
+
+		case ContactBodyType::RigidBody:
+			return std::max(0.0f, body.rigid->properties.maxContactImpulse);
+
+		case ContactBodyType::ArticulationLink:
+			return std::max(
+			    0.0f, body.articulation->links[body.linkId].properties.maxContactImpulse);
+	}
+
+	return std::numeric_limits<float>::infinity();
+}
+
+inline float defaultMaxContactImpulse(const ContactBody& bodyA, const ContactBody& bodyB) {
+	return std::min(bodyMaxContactImpulse(bodyA), bodyMaxContactImpulse(bodyB));
 }
 
 // Compute point-level effective inverse mass matrices.
@@ -107,14 +128,15 @@ inline float effectiveInvMassAlong(const Mat3& effectiveInvMassMatrix, const Vec
 }
 
 inline Mat3 computeArticulationLinkEffectiveMass(
-    ABAWorld& articulation, int linkId, const Vec3& pointWorld) {
-	const Transform3& linkPose = articulation.linkPoseWorld[linkId];
+    Articulation& articulation, int linkId, const Vec3& pointWorld) {
+	const Transform3& linkPose = articulation.links[linkId].poseWorld;
 	const Mat3 worldToLinkR = quatToMat3(linkPose.q.conjugate());
 	const Vec3 worldOriginToLinkOriginInLink = worldToLinkR * (linkPose.p - pointWorld);
 
 	// worldToLinkR asks ABA for a response matrix expressed in world axes:
 	// world impulse at pointWorld -> world velocity change at pointWorld.
-	return articulation.compMultibodyKi(linkId, worldToLinkR, worldOriginToLinkOriginInLink);
+	return computeArticulationPointEffectiveInverseMass(
+	    articulation, linkId, worldToLinkR, worldOriginToLinkOriginInLink);
 }
 
 inline Mat3 computeBodyEffectiveMass(const ContactBody& body, const Vec3& pointWorld) {
@@ -141,9 +163,9 @@ inline Vec3 rigidBodyPointVelocityWorld(const RigidBody& body, const Vec3& point
 }
 
 inline Vec3 articulationLinkPointVelocityWorld(
-    const ABAWorld& articulation, int linkId, const Vec3& pointWorld) {
-	const Transform3& linkPose = articulation.linkPoseWorld[linkId];
-	const SpatialVec twistLocal = articulation.linkTwistLocal[linkId];
+    const Articulation& articulation, int linkId, const Vec3& pointWorld) {
+	const Transform3& linkPose = articulation.links[linkId].poseWorld;
+	const SpatialVec twistLocal = articulation.links[linkId].twistLocal;
 
 	const Vec3 angularWorld = rotate(linkPose.q, spatialMotionAngular(twistLocal));
 	const Vec3 linearWorld = rotate(linkPose.q, spatialMotionLinear(twistLocal));
@@ -166,8 +188,11 @@ inline Vec3 bodyPointVelocityWorld(const ContactBody& body, const Vec3& pointWor
 	return Vec3::Zero();
 }
 
-inline void prepareContactPoint(
-    ContactPoint& contact, float dt, float baumgarte = 0.2f, float penetrationSlop = 0.005f) {
+inline void prepareContactPoint(ContactPoint& contact,
+    float dt,
+    float baumgarte = BAUMGARTE,
+    float penetrationSlop = PENETRATION_SLOP,
+    float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD) {
 	// Tangents are rebuilt during preparation so they can follow current
 	// relative motion while staying orthogonal to the collision normal.
 	const Vec3 velocityA = bodyPointVelocityWorld(contact.bodyA, contact.pointWorld);
@@ -189,6 +214,13 @@ inline void prepareContactPoint(
 	} else {
 		contact.bias = 0.0f;
 	}
+
+	const float preSolverNormalVelocity = dot(velocityA - velocityB, contact.normalWorld);
+	contact.restitutionTargetVelocity = 0.0f;
+	if (contact.restitution > 0.0f && preSolverNormalVelocity < -restitutionVelocityThreshold) {
+		contact.restitutionTargetVelocity = -contact.restitution * preSolverNormalVelocity;
+	}
+	contact.normalTargetVelocity = std::max(contact.bias, contact.restitutionTargetVelocity);
 }
 
 inline Vec3 relativeContactVelocityWorld(const ContactPoint& contact) {
@@ -207,18 +239,20 @@ inline float updateNormalLambda(ContactPoint& contact) {
 	const float oldNormalLambda = contact.normalLambda;
 
 	float correctiveDeltaLambda = 0.0f;
-	if (contact.effectiveInvMassNormal > 1e-8f) {
+	if (contact.effectiveInvMassNormal > MIN_EFFECTIVE_INVERSE_MASS) {
 		// Solve one scalar row:
-		//   K * deltaLambda + currentNormalVelocity = bias
+		//   K * deltaLambda + currentNormalVelocity = targetNormalVelocity
 		// so:
-		//   deltaLambda = (bias - currentNormalVelocity) / K
+		//   deltaLambda = (targetNormalVelocity - currentNormalVelocity) / K
 		const float currentNormalVelocity = relativeNormalVelocity(contact);
 		correctiveDeltaLambda =
-		    (contact.bias - currentNormalVelocity) / contact.effectiveInvMassNormal;
+		    (contact.normalTargetVelocity - currentNormalVelocity) / contact.effectiveInvMassNormal;
 	}
 
-	// Accumulated normal impulse is unilateral: contacts can push, not pull.
-	contact.normalLambda = std::max(0.0f, oldNormalLambda + correctiveDeltaLambda);
+	// Accumulated normal impulse is unilateral and independently capped per point.
+	const float maxNormalImpulse = std::max(0.0f, contact.maxNormalImpulse);
+	contact.normalLambda =
+	    std::clamp(oldNormalLambda + correctiveDeltaLambda, 0.0f, maxNormalImpulse);
 	return contact.normalLambda - oldNormalLambda;
 }
 
@@ -250,13 +284,13 @@ inline Vec3 updateFrictionLambda(ContactPoint& contact) {
 	const float tangent1EffectiveInvMass = effectiveInvMassAlong(K, contact.tangent1World);
 
 	float deltaLambda0 = 0.0f;
-	if (tangent0EffectiveInvMass > 1e-8f) {
+	if (tangent0EffectiveInvMass > MIN_EFFECTIVE_INVERSE_MASS) {
 		deltaLambda0 = -(dot(velocityWorld, contact.tangent0World) + contact.frictionBias0)
 		    / tangent0EffectiveInvMass;
 	}
 
 	float deltaLambda1 = 0.0f;
-	if (tangent1EffectiveInvMass > 1e-8f) {
+	if (tangent1EffectiveInvMass > MIN_EFFECTIVE_INVERSE_MASS) {
 		deltaLambda1 = -(dot(velocityWorld, contact.tangent1World) + contact.frictionBias1)
 		    / tangent1EffectiveInvMass;
 	}
@@ -291,7 +325,7 @@ inline void applyBodyImpulse(ContactBody& body, const Vec3& pointWorld, const Ve
 		case ContactBodyType::ArticulationLink: {
 			// ABA consumes spatial impulses in link-local coordinates, so convert
 			// the world impulse through the world-to-link spatial transform.
-			const Transform3& linkPose = body.articulation->linkPoseWorld[body.linkId];
+			const Transform3& linkPose = body.articulation->links[body.linkId].poseWorld;
 			const Mat3 worldToLinkR = quatToMat3(linkPose.q.conjugate());
 			const Vec3 worldOriginToLinkOriginInLink = worldToLinkR * (linkPose.p - pointWorld);
 
@@ -299,7 +333,7 @@ inline void applyBodyImpulse(ContactBody& body, const Vec3& pointWorld, const Ve
 			const SpatialMat spatialTransWorldToLink =
 			    getSpatialTransformationMat(worldToLinkR, worldOriginToLinkOriginInLink);
 			const SpatialVec impulseInLink = spatialTransWorldToLink * impulseInWorld;
-			body.articulation->applyImpulseToJointVelocities(body.linkId, impulseInLink);
+			applyImpulseToJointVelocities(*body.articulation, body.linkId, impulseInLink);
 			return;
 		}
 	}
@@ -314,8 +348,8 @@ inline void applyContactImpulse(ContactPoint& contact, const Vec3& impulseWorld)
 
 inline void prepareContactPoints(std::vector<ContactPoint>& contacts,
     float dt,
-    float baumgarte = 0.2f,
-    float penetrationSlop = 0.005f) {
+    float baumgarte = BAUMGARTE,
+    float penetrationSlop = PENETRATION_SLOP) {
 	for (ContactPoint& contact : contacts) {
 		prepareContactPoint(contact, dt, baumgarte, penetrationSlop);
 	}
