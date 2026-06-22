@@ -1,5 +1,18 @@
 #pragma once
+
+#include <cmath>
+
+#include "config.h"
 #include "spatial_math.h"
+
+// Physical and box-collision properties shared by free rigid bodies and
+// articulated links. Their runtime pose and velocity state remains separate.
+struct BodyProperties {
+	float mass = DEFAULT_BODY_MASS;
+	Mat3 inertiaBody = Mat3::Identity();
+	Vec3 halfExtents = Vec3::Constant(DEFAULT_BODY_HALF_EXTENT);
+	float maxContactImpulse = MAX_CONTACT_IMPULSE;
+};
 
 /*
 RigidBody follows Baraff's "Rigid Body Simulation I" state layout:
@@ -16,21 +29,17 @@ advance position and orientation.
 */
 
 struct RigidBody {
+	BodyProperties properties;
+
 	// Primary state.
 	Vec3 position = Vec3::Zero();
 	Quat orientation = Quat::Identity();
 	Vec3 linearMomentum = Vec3::Zero();
 	Vec3 angularMomentum = Vec3::Zero();
 
-	// Constant body properties.
-	float mass = 1.0f;
+	// Derived inverse properties.
 	float inverseMass = 1.0f;
-
-	// Body-space inertia is constant; world-space inverse inertia is derived.
-	Mat3 I_body = Mat3::Zero();
-	Mat3 I_body_inv = Mat3::Zero();
-
-	Vec3 halfExtents = Vec3(0.5f, 0.5f, 0.5f);
+	Mat3 inverseInertiaBody = Mat3::Identity();
 
 	// Derived quantities from the current state.
 	Vec3 linearVelocity = Vec3::Zero();
@@ -43,9 +52,11 @@ struct RigidBody {
 	// Recompute velocities and world inverse inertia from the primary state.
 	void computeAuxiliaries() {
 		orientation = orientation.normalized();
+		inverseMass = properties.mass > 0.0f ? 1.0f / properties.mass : 0.0f;
+		inverseInertiaBody = inverseOrZero(properties.inertiaBody);
 
 		Mat3 R = quatToMat3(orientation);
-		I_inv = R * I_body_inv * R.transpose();
+		I_inv = R * inverseInertiaBody * R.transpose();
 
 		linearVelocity = linearMomentum * inverseMass;
 		angularVelocity = I_inv * angularMomentum;
@@ -68,10 +79,10 @@ struct RigidBody {
 		linearMomentum += forceAccum * dt;
 		angularMomentum += torqueAccum * dt;
 
-		// Mild linear damping limits long-term drift from
-		// floating-point noise. A real engine would expose this as a property.
-		linearMomentum *= 0.999f;
-		angularMomentum *= 0.999f;
+		// Mild timestep-independent momentum damping limits long-term numerical drift.
+		const float damping = std::exp(-RIGID_BODY_MOMENTUM_DAMPING_RATE * dt);
+		linearMomentum *= damping;
+		angularMomentum *= damping;
 
 		computeAuxiliaries();
 	}
@@ -110,9 +121,8 @@ side length 2 * halfExtent; off-diagonal terms are zero by symmetry.
 */
 inline RigidBody makeCube(float mass, float halfExtent) {
 	RigidBody body;
-	body.mass = mass;
-	body.inverseMass = 1.0f / mass;
-	body.halfExtents = Vec3(halfExtent, halfExtent, halfExtent);
+	body.properties.mass = mass;
+	body.properties.halfExtents = Vec3(halfExtent, halfExtent, halfExtent);
 	body.orientation = Quat::Identity();
 
 	float side = 2.0f * halfExtent;
@@ -120,8 +130,7 @@ inline RigidBody makeCube(float mass, float halfExtent) {
 
 	float I = (mass * side2) / 6.0f;
 
-	body.I_body = Mat3::Identity() * I;
-	body.I_body_inv = inverseOrZero(body.I_body);
+	body.properties.inertiaBody = Mat3::Identity() * I;
 
 	body.computeAuxiliaries();
 	return body;

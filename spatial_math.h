@@ -4,6 +4,8 @@
 #include <Eigen/Geometry>
 #include <cmath>
 
+#include "config.h"
+
 // Eigen-first nano math layer.
 // This intentionally does not preserve the old custom API.
 using Vec3 = Eigen::Vector3f;
@@ -19,14 +21,14 @@ inline Vec3 cross(const Vec3& a, const Vec3& b) {
 
 inline Vec3 normalizedOrZero(const Vec3& v) {
 	const float n2 = v.squaredNorm();
-	if (n2 > 1e-18f) {
+	if (n2 > MIN_NORMALIZED_VECTOR_SQUARED_NORM) {
 		return v / std::sqrt(n2);
 	}
 	return Vec3::Zero();
 }
 
 inline Mat3 inverseOrZero(const Mat3& m) {
-	if (std::abs(m.determinant()) < 1e-12f) {
+	if (std::abs(m.determinant()) < MIN_MATRIX_DETERMINANT) {
 		return Mat3::Zero();
 	}
 	return m.inverse();
@@ -37,6 +39,23 @@ inline Mat3 quatToMat3(const Quat& q) {
 }
 inline Vec3 rotate(const Quat& q, const Vec3& v) {
 	return q * v;
+}
+
+inline Quat quatFromRotationVector(const Vec3& rotationVector) {
+	const float angle = rotationVector.norm();
+	if (angle < MIN_ROTATION_VECTOR_ANGLE) {
+		return Quat::Identity();
+	}
+	return Quat(Eigen::AngleAxisf(angle, rotationVector / angle)).normalized();
+}
+
+inline Vec3 rotationVectorFromQuat(const Quat& q) {
+	Quat normalized = q.normalized();
+	if (normalized.w() < 0.0f) {
+		normalized.coeffs() *= -1.0f;
+	}
+	const Eigen::AngleAxisf axisAngle(normalized);
+	return axisAngle.axis() * axisAngle.angle();
 }
 
 struct Transform3 {
@@ -123,6 +142,10 @@ inline Vec3 spatialForceAngular(const SpatialVec& s) {
 
 inline float spatialDotProduct(const SpatialVec& a, const SpatialVec& b) {
 	return a.dot(b);
+}
+
+inline float spatialDotProduct(const RowSpatialVec& a, const SpatialVec& b) {
+	return (a * b)(0, 0);
 }
 
 inline RowSpatialVec spatialTranspose(const SpatialVec& s) {
