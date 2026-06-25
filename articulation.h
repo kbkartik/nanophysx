@@ -78,18 +78,9 @@ struct Joint {
 	    DEFAULT_JOINT_LIMIT_LOWER, DEFAULT_JOINT_LIMIT_LOWER, DEFAULT_JOINT_LIMIT_LOWER};
 	std::array<float, MaxJointDofs> limitUpper = {
 	    DEFAULT_JOINT_LIMIT_UPPER, DEFAULT_JOINT_LIMIT_UPPER, DEFAULT_JOINT_LIMIT_UPPER};
-	std::array<float, MaxJointDofs> limitKe = {DEFAULT_JOINT_LIMIT_STIFFNESS,
-	    DEFAULT_JOINT_LIMIT_STIFFNESS,
-	    DEFAULT_JOINT_LIMIT_STIFFNESS};
-	std::array<float, MaxJointDofs> limitKd = {
-	    DEFAULT_JOINT_LIMIT_DAMPING, DEFAULT_JOINT_LIMIT_DAMPING, DEFAULT_JOINT_LIMIT_DAMPING};
 	std::array<bool, MaxJointDofs> limitsEnabled = {true, true, true};
 	std::array<bool, MaxJointDofs> motorEnabled = {true, true, true};
 	std::array<bool, MaxJointDofs> dofLocked = {false, false, false};
-
-	// Per-DOF drive diagnostics.
-	std::array<float, MaxJointDofs> tauCmd = {0.0f, 0.0f, 0.0f};
-	std::array<float, MaxJointDofs> tauLimit = {0.0f, 0.0f, 0.0f};
 
 	// Current parent-to-child spatial transform data, refreshed by updateKinematics().
 	Quat rotationParentToChild = Quat::Identity();
@@ -132,8 +123,6 @@ struct Joint {
 			qd[localDof] = 0.0f;
 			qdd[localDof] = 0.0f;
 			tau[localDof] = 0.0f;
-			tauCmd[localDof] = 0.0f;
-			tauLimit[localDof] = 0.0f;
 		}
 	}
 
@@ -286,28 +275,7 @@ struct Articulation {
 		}
 	}
 
-	void enforceRevolutePositionLimit(Joint& joint) {
-		if (joint.dofLocked[0]) {
-			joint.qd[0] = 0.0f;
-			return;
-		}
-		if (!joint.limitsEnabled[0]) {
-			return;
-		}
-		if (joint.q[0] < joint.limitLower[0]) {
-			joint.q[0] = joint.limitLower[0];
-			if (joint.qd[0] < 0.0f) {
-				joint.qd[0] = 0.0f;
-			}
-		} else if (joint.q[0] > joint.limitUpper[0]) {
-			joint.q[0] = joint.limitUpper[0];
-			if (joint.qd[0] > 0.0f) {
-				joint.qd[0] = 0.0f;
-			}
-		}
-	}
-
-	void enforceSphericalPositionLimits(int linkId, Quat& orientation) {
+	void enforceSphericalLockedAxes(int linkId, Quat& orientation) {
 		Joint& joint = links[linkId].joint;
 		JointVector components = sphericalRotationVectorComponents(linkId, orientation);
 		bool changed = false;
@@ -315,20 +283,6 @@ struct Articulation {
 			if (joint.dofLocked[localDof]) {
 				components(localDof) = 0.0f;
 				joint.qd[localDof] = 0.0f;
-				changed = true;
-				continue;
-			}
-			if (!joint.limitsEnabled[localDof]) {
-				continue;
-			}
-			const float oldPosition = components(localDof);
-			components(localDof) =
-			    std::clamp(oldPosition, joint.limitLower[localDof], joint.limitUpper[localDof]);
-			if (components(localDof) != oldPosition) {
-				if ((oldPosition < joint.limitLower[localDof] && joint.qd[localDof] < 0.0f)
-				    || (oldPosition > joint.limitUpper[localDof] && joint.qd[localDof] > 0.0f)) {
-					joint.qd[localDof] = 0.0f;
-				}
 				changed = true;
 			}
 		}
@@ -344,7 +298,6 @@ struct Articulation {
 				if (!joint.dofLocked[0]) {
 					joint.q[0] += joint.qd[0] * dt;
 				}
-				enforceRevolutePositionLimit(joint);
 				continue;
 			}
 
@@ -353,7 +306,7 @@ struct Articulation {
 			    joint.dofLocked[2] ? 0.0f : joint.qd[2]);
 			const Quat deltaRotation = quatFromRotationVector(angularVelocity * dt);
 			Quat nextOrientation = (joint.qQuat * deltaRotation).normalized();
-			enforceSphericalPositionLimits(linkId, nextOrientation);
+			enforceSphericalLockedAxes(linkId, nextOrientation);
 			joint.setOrientation(nextOrientation);
 		}
 	}

@@ -3,31 +3,37 @@
 #include "config.h"
 #include "contact_manifold.h"
 #include "contact_resolution.h"
+#include "joint_limit.h"
 
 /*
-PGS is the simple sequential impulse solver used by the examples. It solves
-normal impulses at contact points, solves friction at persistent manifold
-anchors, and writes solved impulses back to the manifold cache for warm starting
-next frame.
+PGS solves one constraint row at a time and immediately exposes each velocity
+change to the rows that follow. Contact normals, friction anchors, and joint
+limits therefore share the same iteration loop.
 */
 
-struct ContactSolverSettings {
+struct PGSSolverSettings {
 	int positionIterations = SOLVER_POSITION_ITERATIONS;
 	int velocityIterations = SOLVER_VELOCITY_ITERATIONS;
-	float baumgarte = BAUMGARTE;
-	float penetrationSlop = PENETRATION_SLOP;
+	float contactBaumgarte = BAUMGARTE;
+	float contactPenetrationSlop = PENETRATION_SLOP;
+	float jointLimitErp = JOINT_LIMIT_ERP;
 };
 
 struct ContactSolveState {
 	std::vector<FrictionAnchorSolverRow> frictionRows;
 };
 
+struct PGSSolveState {
+	ContactSolveState contacts;
+	JointLimitState jointLimits;
+};
+
 inline ContactSolveState prepareContactSolve(ContactManifoldCache& manifolds,
     std::vector<ContactPoint>& contacts,
     float dt,
-    const ContactSolverSettings& settings) {
+    const PGSSolverSettings& settings) {
 	manifolds.updateContacts(contacts);
-	prepareContactPoints(contacts, dt, settings.baumgarte, settings.penetrationSlop);
+	prepareContactPoints(contacts, dt, settings.contactBaumgarte, settings.contactPenetrationSlop);
 	manifolds.applyNormalWarmStart(contacts);
 
 	ContactSolveState state;
@@ -65,4 +71,61 @@ inline void finishContactSolve(ContactManifoldCache& manifolds,
     const std::vector<ContactPoint>& contacts,
     const ContactSolveState& state) {
 	manifolds.finishFrame(contacts, state.frictionRows);
+}
+
+inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
+    std::vector<ContactPoint>& contacts,
+    Articulation& articulation,
+    float dt,
+    const PGSSolverSettings& settings) {
+	PGSSolveState state;
+	state.contacts = prepareContactSolve(manifolds, contacts, dt, settings);
+
+	const ABAScratch scratch = prepareABAScratch(articulation);
+	state.jointLimits = prepareJointLimits(articulation, scratch);
+	return state;
+}
+
+inline void solvePGSIteration(ContactManifoldCache& manifolds,
+    std::vector<ContactPoint>& contacts,
+    Articulation& articulation,
+    PGSSolveState& state,
+    float dt,
+    bool velocityIteration,
+    const PGSSolverSettings& settings) {
+	solveContactIteration(manifolds, contacts, state.contacts);
+	solveJointLimitIteration(
+	    articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
+}
+
+inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, PGSSolveState& state) {
+	beginVelocityPhase(contacts, state.contacts);
+}
+
+inline void finishPGSSolve(ContactManifoldCache& manifolds,
+    const std::vector<ContactPoint>& contacts,
+    const PGSSolveState& state) {
+	finishContactSolve(manifolds, contacts, state.contacts);
+}
+
+// Call after predicting poses and generating contacts. The solved impulses
+// change velocities; the caller then rewinds predicted poses and integrates
+// once from the frame-start configuration.
+inline void solvePGSConstraints(ContactManifoldCache& manifolds,
+    std::vector<ContactPoint>& contacts,
+    Articulation& articulation,
+    float dt,
+    const PGSSolverSettings& settings = {}) {
+	PGSSolveState state = preparePGSSolve(manifolds, contacts, articulation, dt, settings);
+
+	for (int iteration = 0; iteration < settings.positionIterations; ++iteration) {
+		solvePGSIteration(manifolds, contacts, articulation, state, dt, false, settings);
+	}
+
+	beginVelocityPhase(contacts, state);
+	for (int iteration = 0; iteration < settings.velocityIterations; ++iteration) {
+		solvePGSIteration(manifolds, contacts, articulation, state, dt, true, settings);
+	}
+
+	finishPGSSolve(manifolds, contacts, state);
 }
