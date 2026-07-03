@@ -536,70 +536,35 @@ struct ContactManifoldCache {
 		return deepestContactIndex;
 	}
 
-	// A second anchor only helps when it spans a meaningful tangent-plane distance.
-	int chooseFarthestTangentialContact(const std::vector<int>& contactIndices,
+	int chooseFarthestContactFromAnchors(const CachedFrictionPatch& patch,
+	    const std::vector<int>& contactIndices,
 	    const std::vector<ContactPoint>& contacts,
-	    int firstContactIndex,
-	    const Vec3& patchNormal) const {
+	    const Vec3& patchNormalWorld) const {
 		int farthestContactIndex = -1;
 		float farthestDistance2 = matchDistance * matchDistance;
-		const Vec3 firstPoint = contacts[firstContactIndex].pointWorld;
-
 		for (int contactIndex : contactIndices) {
-			if (contactIndex == firstContactIndex) {
-				continue;
+			float minimumDistance2 = -1.0f;
+			for (int anchorIndex = 0; anchorIndex < patch.anchorCount; ++anchorIndex) {
+				Vec3 offset = contacts[contactIndex].pointWorld
+				    - patch.anchors[anchorIndex].pointWorld;
+				offset -= patchNormalWorld * dot(offset, patchNormalWorld);
+				const float distance2 = offset.squaredNorm();
+				minimumDistance2 =
+				    minimumDistance2 < 0.0f ? distance2 : std::min(minimumDistance2, distance2);
 			}
-
-			Vec3 offset = contacts[contactIndex].pointWorld - firstPoint;
-			offset -= patchNormal * dot(offset, patchNormal);
-			const float distance2 = offset.squaredNorm();
-			if (distance2 > farthestDistance2) {
-				farthestDistance2 = distance2;
+			if (minimumDistance2 > farthestDistance2) {
+				farthestDistance2 = minimumDistance2;
 				farthestContactIndex = contactIndex;
 			}
 		}
-
 		return farthestContactIndex;
 	}
 
-	// Rebuilt anchors inherit friction memory only from nearby old anchors.
-	Vec3 preservedAnchorImpulse(const CachedFrictionAnchor oldAnchors[2],
-	    int oldAnchorCount,
-	    const CachedFrictionAnchor& newAnchor) const {
-		// Pick the old anchor with the smallest local-anchor distance below
-		// matchDistance; if none is close enough, start this anchor with zero
-		// friction impulse.
-		const float matchDistance2 = matchDistance * matchDistance;
-		float bestDistance2 = matchDistance2;
-		int bestAnchorIndex = -1;
-
-		for (int anchorIndex = 0; anchorIndex < oldAnchorCount; ++anchorIndex) {
-			const float distanceA2 =
-			    (oldAnchors[anchorIndex].localPointA - newAnchor.localPointA).squaredNorm();
-			const float distanceB2 =
-			    (oldAnchors[anchorIndex].localPointB - newAnchor.localPointB).squaredNorm();
-			const float distance2 = std::min(distanceA2, distanceB2);
-			if (distance2 < bestDistance2) {
-				bestDistance2 = distance2;
-				bestAnchorIndex = anchorIndex;
-			}
-		}
-
-		if (bestAnchorIndex < 0) {
-			return Vec3::Zero();
-		}
-		return oldAnchors[bestAnchorIndex].cachedFrictionImpulseWorld;
-	}
-
-	// Rebuild patch anchors from this frame's contacts while preserving matching impulses.
-	void rebuildFrictionPatchAnchors(CachedFrictionPatch& patch,
+	// Keep valid anchors and add only missing well-spaced anchors.
+	void updateFrictionPatchAnchors(CachedFrictionPatch& patch,
 	    const std::vector<int>& contactIndices,
 	    std::vector<ContactPoint>& contacts) const {
-		CachedFrictionAnchor oldAnchors[2] = {patch.anchors[0], patch.anchors[1]};
-		const int oldAnchorCount = patch.anchorCount;
-
 		patch.contactCount = static_cast<int>(contactIndices.size());
-		patch.anchorCount = 0;
 		if (contactIndices.empty()) {
 			return;
 		}
@@ -607,26 +572,24 @@ struct ContactManifoldCache {
 		const Vec3 patchNormalWorld = averagePatchNormal(contactIndices, contacts);
 		patch.normalLocalB = normalizedOrZero(
 		    bodyLocalVector(contacts[contactIndices.front()].bodyB, patchNormalWorld));
-		const int firstContactIndex = chooseDeepestContact(contactIndices, contacts);
-		const int secondContactIndex = chooseFarthestTangentialContact(
-		    contactIndices, contacts, firstContactIndex, patchNormalWorld);
 
-		const int selectedContacts[2] = {firstContactIndex, secondContactIndex};
-		for (int selectedIndex = 0; selectedIndex < 2; ++selectedIndex) {
-			const int contactIndex = selectedContacts[selectedIndex];
-			// The deepest contact is always valid here. The optional second contact is
-			// -1 when no other point is far enough in the tangent plane, so the patch
-			// keeps one anchor and may be pruned later only if it has zero anchors.
-			if (contactIndex < 0) {
-				continue;
-			}
-
+		if (patch.anchorCount == 0) {
+			const int contactIndex = chooseDeepestContact(contactIndices, contacts);
 			CachedFrictionAnchor anchor = makeCachedFrictionAnchor(contacts[contactIndex]);
-			anchor.cachedFrictionImpulseWorld =
-			    preservedAnchorImpulse(oldAnchors, oldAnchorCount, anchor);
+			anchor.cachedFrictionImpulseWorld = Vec3::Zero();
 			patch.anchors[patch.anchorCount] = anchor;
-			contacts[contactIndex].cacheFrictionAnchorIndex = patch.anchorCount;
 			++patch.anchorCount;
+		}
+
+		if (patch.anchorCount < 2) {
+			const int contactIndex = chooseFarthestContactFromAnchors(
+			    patch, contactIndices, contacts, patchNormalWorld);
+			if (contactIndex >= 0) {
+				CachedFrictionAnchor anchor = makeCachedFrictionAnchor(contacts[contactIndex]);
+				anchor.cachedFrictionImpulseWorld = Vec3::Zero();
+				patch.anchors[patch.anchorCount] = anchor;
+				++patch.anchorCount;
+			}
 		}
 
 		for (int contactIndex : contactIndices) {
@@ -769,7 +732,7 @@ struct ContactManifoldCache {
 				if (patch.matchedThisFrame) {
 					patch.lifetime += 1;
 				}
-				rebuildFrictionPatchAnchors(patch, patchContactIndices[patchIndex], contacts);
+				updateFrictionPatchAnchors(patch, patchContactIndices[patchIndex], contacts);
 			}
 		}
 
