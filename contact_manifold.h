@@ -289,7 +289,7 @@ struct ContactManifoldCache {
 
 			const float distanceA2 = (point.localPointA - localPointA).squaredNorm();
 			const float distanceB2 = (point.localPointB - localPointB).squaredNorm();
-			const float distance2 = std::min(distanceA2, distanceB2);
+			const float distance2 = std::max(distanceA2, distanceB2);
 
 			if (distance2 < bestDistance2) {
 				bestDistance2 = distance2;
