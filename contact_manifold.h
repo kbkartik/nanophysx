@@ -107,6 +107,41 @@ inline Vec3 bodyWorldPoint(const ContactBody& body, const Vec3& pointLocal) {
 	return pointLocal;
 }
 
+// Transform directions without applying body translation.
+inline Vec3 bodyLocalVector(const ContactBody& body, const Vec3& vectorWorld) {
+	switch (body.type) {
+		case ContactBodyType::Static:
+			return vectorWorld;
+
+		case ContactBodyType::RigidBody:
+			return quatToMat3(body.rigid->orientation.conjugate()) * vectorWorld;
+
+		case ContactBodyType::ArticulationLink: {
+			const Transform3& linkPose = body.articulation->links[body.linkId].poseWorld;
+			return quatToMat3(linkPose.q.conjugate()) * vectorWorld;
+		}
+	}
+
+	return vectorWorld;
+}
+
+inline Vec3 bodyWorldVector(const ContactBody& body, const Vec3& vectorLocal) {
+	switch (body.type) {
+		case ContactBodyType::Static:
+			return vectorLocal;
+
+		case ContactBodyType::RigidBody:
+			return quatToMat3(body.rigid->orientation) * vectorLocal;
+
+		case ContactBodyType::ArticulationLink: {
+			const Transform3& linkPose = body.articulation->links[body.linkId].poseWorld;
+			return quatToMat3(linkPose.q) * vectorLocal;
+		}
+	}
+
+	return vectorLocal;
+}
+
 // Cache creation
 
 // Cache the two local anchors that should represent this normal contact next frame.
@@ -117,7 +152,7 @@ inline CachedContactPoint makeCachedContactPoint(const ContactPoint& contact) {
 
 	cached.localPointA = bodyLocalPoint(contact.bodyA, bodyAPointWorld);
 	cached.localPointB = bodyLocalPoint(contact.bodyB, bodyBPointWorld);
-	cached.normalWorld = normalizedOrZero(contact.normalWorld);
+	cached.normalLocalB = normalizedOrZero(bodyLocalVector(contact.bodyB, contact.normalWorld));
 	cached.pointWorld = contact.pointWorld;
 	cached.penetration = contact.penetration;
 	cached.cachedNormalLambda = contact.normalLambda;
@@ -148,7 +183,7 @@ inline bool refreshCachedFrictionAnchor(const ContactManifold& manifold,
     float breakingThreshold) {
 	const Vec3 pointAWorld = bodyWorldPoint(manifold.bodyA, anchor.localPointA);
 	const Vec3 pointBWorld = bodyWorldPoint(manifold.bodyB, anchor.localPointB);
-	const Vec3 normalWorld = normalizedOrZero(patch.normalWorld);
+	const Vec3 normalWorld = normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
 	if (normalWorld.squaredNorm() == 0.0f) {
 		return false;
 	}
@@ -175,7 +210,7 @@ inline bool refreshCachedContactPoint(
 	// separated or drifted too far tangentially.
 	const Vec3 pointAWorld = bodyWorldPoint(manifold.bodyA, point.localPointA);
 	const Vec3 pointBWorld = bodyWorldPoint(manifold.bodyB, point.localPointB);
-	const Vec3 normalWorld = normalizedOrZero(point.normalWorld);
+	const Vec3 normalWorld = normalizedOrZero(bodyWorldVector(manifold.bodyB, point.normalLocalB));
 	if (normalWorld.squaredNorm() == 0.0f) {
 		return false;
 	}
@@ -207,7 +242,7 @@ inline ContactPoint makeContactPointFromCached(const ContactManifold& manifold,
 	contact.bodyB = manifold.bodyB;
 	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
 	contact.pointWorld = point.pointWorld;
-	contact.normalWorld = point.normalWorld;
+	contact.normalWorld = normalizedOrZero(bodyWorldVector(manifold.bodyB, point.normalLocalB));
 	contact.penetration = point.penetration;
 	contact.normalLambda = point.cachedNormalLambda * warmStartFactor;
 	contact.cacheManifoldIndex = manifoldIndex;
@@ -283,7 +318,9 @@ struct ContactManifoldCache {
 				continue;
 			}
 
-			if (dot(normalWorld, point.normalWorld) < minNormalDot) {
+			const Vec3 cachedNormalWorld =
+			    normalizedOrZero(bodyWorldVector(manifold.bodyB, point.normalLocalB));
+			if (dot(normalWorld, cachedNormalWorld) < minNormalDot) {
 				continue;
 			}
 
@@ -444,8 +481,10 @@ struct ContactManifoldCache {
 		for (int patchIndex = 0; patchIndex < static_cast<int>(manifold.frictionPatches.size());
 		    ++patchIndex) {
 			const CachedFrictionPatch& patch = manifold.frictionPatches[patchIndex];
+			const Vec3 patchNormalWorld =
+			    normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
 			const bool normalMatches =
-			    dot(normalWorld, patch.normalWorld) >= minFrictionPatchNormalDot;
+			    dot(normalWorld, patchNormalWorld) >= minFrictionPatchNormalDot;
 			const bool frictionMatches = sameFrictionCoefficients(
 			    patch.muStatic, patch.muDynamic, contact.muStatic, contact.muDynamic);
 			if (normalMatches && frictionMatches) {
@@ -459,7 +498,7 @@ struct ContactManifoldCache {
 	// A contact that matches no existing patch starts a new friction patch.
 	int createFrictionPatch(ContactManifold& manifold, const ContactPoint& contact) {
 		CachedFrictionPatch patch;
-		patch.normalWorld = normalizedOrZero(contact.normalWorld);
+		patch.normalLocalB = normalizedOrZero(bodyLocalVector(manifold.bodyB, contact.normalWorld));
 		patch.muStatic = contact.muStatic;
 		patch.muDynamic = contact.muDynamic;
 		patch.lifetime = 0;
@@ -565,10 +604,12 @@ struct ContactManifoldCache {
 			return;
 		}
 
-		patch.normalWorld = averagePatchNormal(contactIndices, contacts);
+		const Vec3 patchNormalWorld = averagePatchNormal(contactIndices, contacts);
+		patch.normalLocalB = normalizedOrZero(
+		    bodyLocalVector(contacts[contactIndices.front()].bodyB, patchNormalWorld));
 		const int firstContactIndex = chooseDeepestContact(contactIndices, contacts);
 		const int secondContactIndex = chooseFarthestTangentialContact(
-		    contactIndices, contacts, firstContactIndex, patch.normalWorld);
+		    contactIndices, contacts, firstContactIndex, patchNormalWorld);
 
 		const int selectedContacts[2] = {firstContactIndex, secondContactIndex};
 		for (int selectedIndex = 0; selectedIndex < 2; ++selectedIndex) {
@@ -802,7 +843,8 @@ struct ContactManifoldCache {
 	    const CachedFrictionAnchor& anchor) const {
 		const Vec3 pointAWorld = bodyWorldPoint(manifold.bodyA, anchor.localPointA);
 		const Vec3 pointBWorld = bodyWorldPoint(manifold.bodyB, anchor.localPointB);
-		const Vec3 normalWorld = normalizedOrZero(patch.normalWorld);
+		const Vec3 normalWorld =
+		    normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
 		Vec3 errorWorld = pointAWorld - pointBWorld;
 		errorWorld -= normalWorld * dot(errorWorld, normalWorld);
 		return errorWorld;
@@ -834,7 +876,8 @@ struct ContactManifoldCache {
 					solveRow.contact.bodyA = manifold.bodyA;
 					solveRow.contact.bodyB = manifold.bodyB;
 					solveRow.contact.pointWorld = anchor.pointWorld;
-					solveRow.contact.normalWorld = patch.normalWorld;
+					solveRow.contact.normalWorld =
+					    normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
 					solveRow.contact.muStatic = patch.muStatic;
 					solveRow.contact.muDynamic = patch.muDynamic;
 					solveRow.contact.normalLambda = normalLambda;
@@ -931,7 +974,8 @@ struct ContactManifoldCache {
 			point.cachedNormalLambda = contact.normalLambda;
 			point.penetration = contact.penetration;
 			point.pointWorld = contact.pointWorld;
-			point.normalWorld = contact.normalWorld;
+			point.normalLocalB =
+			    normalizedOrZero(bodyLocalVector(manifold.bodyB, contact.normalWorld));
 
 			if (contact.cacheFrictionPatchIndex < 0
 			    || contact.cacheFrictionPatchIndex

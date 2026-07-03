@@ -78,7 +78,7 @@ struct ContactPoint {
 struct CachedContactPoint {
 	Vec3 localPointA = Vec3::Zero();
 	Vec3 localPointB = Vec3::Zero();
-	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
+	Vec3 normalLocalB = Vec3(0.0f, 0.0f, 1.0f);
 	Vec3 pointWorld = Vec3::Zero();
 
 	float penetration = 0.0f;
@@ -99,7 +99,7 @@ struct CachedFrictionAnchor {
 
 // A group of nearby contacts that share friction memory through up to two anchors.
 struct CachedFrictionPatch {
-	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
+	Vec3 normalLocalB = Vec3(0.0f, 0.0f, 1.0f);
 	float muStatic = STATIC_FRICTION;
 	float muDynamic = DYNAMIC_FRICTION;
 	CachedFrictionAnchor anchors[2];
