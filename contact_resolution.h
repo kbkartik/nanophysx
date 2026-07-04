@@ -268,7 +268,8 @@ inline float clampFrictionImpulse(float proposed, float staticLimit, float dynam
 inline Vec3 updateFrictionLambda(ContactPoint& contact,
     const Vec3& tangentWorld,
     float frictionBias,
-    float& frictionLambda) {
+    float& frictionLambda,
+    bool& staticFrictionBroken) {
 	const float oldFrictionLambda = frictionLambda;
 	if (contact.normalLambda <= 0.0f) {
 		frictionLambda = 0.0f;
@@ -288,6 +289,7 @@ inline Vec3 updateFrictionLambda(ContactPoint& contact,
 	const float staticLimit = std::max(0.0f, contact.muStatic * contact.normalLambda);
 	const float dynamicLimit = std::max(0.0f, contact.muDynamic * contact.normalLambda);
 	const float proposed = oldFrictionLambda + deltaLambda;
+	staticFrictionBroken = staticFrictionBroken || std::abs(proposed) > staticLimit;
 	frictionLambda = clampFrictionImpulse(proposed, staticLimit, dynamicLimit);
 
 	return tangentWorld * (frictionLambda - oldFrictionLambda);

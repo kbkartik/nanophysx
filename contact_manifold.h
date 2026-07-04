@@ -459,6 +459,10 @@ struct ContactManifoldCache {
 		for (CachedFrictionPatch& patch : manifold.frictionPatches) {
 			patch.matchedThisFrame = false;
 			patch.contactCount = 0;
+			if (patch.broken) {
+				patch.anchorCount = 0;
+				patch.broken = false;
+			}
 
 			int writeIndex = 0;
 			for (int anchorIndex = 0; anchorIndex < patch.anchorCount; ++anchorIndex) {
@@ -962,6 +966,7 @@ struct ContactManifoldCache {
 	    const std::vector<FrictionAnchorSolverRow>& frictionAnchorRows) {
 		for (ContactManifold& manifold : manifolds) {
 			for (CachedFrictionPatch& patch : manifold.frictionPatches) {
+				patch.broken = false;
 				for (int anchorIndex = 0; anchorIndex < patch.anchorCount; ++anchorIndex) {
 					patch.anchors[anchorIndex].cachedFrictionImpulseWorld = Vec3::Zero();
 				}
@@ -981,6 +986,7 @@ struct ContactManifoldCache {
 			}
 
 			CachedFrictionPatch& patch = manifold.frictionPatches[solveRow.patchIndex];
+			patch.broken = patch.broken || solveRow.staticFrictionBroken;
 			if (solveRow.anchorIndex < 0 || solveRow.anchorIndex >= patch.anchorCount) {
 				continue;
 			}

@@ -107,6 +107,7 @@ struct CachedFrictionPatch {
 	int contactCount = 0;
 	int lifetime = 0;
 	bool matchedThisFrame = false;
+	bool broken = false;
 };
 
 // Persistent cache for one ordered body pair.
@@ -123,4 +124,5 @@ struct FrictionAnchorSolverRow {
 	int manifoldIndex = -1;
 	int patchIndex = -1;
 	int anchorIndex = -1;
+	bool staticFrictionBroken = false;
 };

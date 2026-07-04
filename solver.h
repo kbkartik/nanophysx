@@ -52,16 +52,19 @@ inline void solveContactIteration(ContactManifoldCache& manifolds,
 
 	manifolds.refreshFrictionAnchorNormalLambdas(state.frictionRows, contacts);
 	for (FrictionAnchorSolverRow& row : state.frictionRows) {
+		row.staticFrictionBroken = false;
 		const Vec3 deltaFrictionLambda0 = updateFrictionLambda(row.contact,
 		    row.contact.tangent0World,
 		    row.contact.frictionBias0,
-		    row.contact.frictionLambda0);
+		    row.contact.frictionLambda0,
+		    row.staticFrictionBroken);
 		applyContactImpulse(row.contact, deltaFrictionLambda0);
 
 		const Vec3 deltaFrictionLambda1 = updateFrictionLambda(row.contact,
 		    row.contact.tangent1World,
 		    row.contact.frictionBias1,
-		    row.contact.frictionLambda1);
+		    row.contact.frictionLambda1,
+		    row.staticFrictionBroken);
 		applyContactImpulse(row.contact, deltaFrictionLambda1);
 	}
 }
