@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -20,6 +21,14 @@ struct ObbSatResult {
 	bool intersects = false;
 	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
 	float penetration = 0.0f;
+	bool referenceFaceOnA = true;
+	int referenceAxis = 0;
+
+	bool hasEdgeFeature = false;
+	Vec3 edgeNormalWorld = Vec3(0.0f, 0.0f, 1.0f);
+	float edgePenetration = 0.0f;
+	int edgeAxisA = 0;
+	int edgeAxisB = 0;
 };
 
 inline OrientedBox makeRigidBodyObb(RigidBody* body) {
@@ -80,6 +89,7 @@ inline ContactPoint makeGroundContact(
 	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
 	contact.pointWorld = pointWorld;
 	contact.normalWorld = Vec3(0.0f, 0.0f, 1.0f);
+	contact.pointBWorld = pointWorld + contact.normalWorld * penetration;
 	contact.penetration = penetration;
 	return contact;
 }
@@ -137,25 +147,14 @@ inline float obbProjectedRadius(const OrientedBox& box, const Vec3& axisWorld) {
 	    + box.halfExtents.z() * std::abs(dot(axisWorld, obbAxis(box, 2)));
 }
 
-inline bool pointInsideObb(
-    const Vec3& pointWorld, const OrientedBox& box, float tolerance = POINT_INSIDE_OBB_TOLERANCE) {
-	const Vec3 pointLocal = box.boxToWorldR.transpose() * (pointWorld - box.centerWorld);
-	return std::abs(pointLocal.x()) <= box.halfExtents.x() + tolerance
-	    && std::abs(pointLocal.y()) <= box.halfExtents.y() + tolerance
-	    && std::abs(pointLocal.z()) <= box.halfExtents.z() + tolerance;
-}
-
-inline Vec3 supportPoint(const OrientedBox& box, const Vec3& directionWorld) {
-	Vec3 local = Vec3::Zero();
-	for (int axis = 0; axis < 3; ++axis) {
-		local(axis) = (dot(directionWorld, obbAxis(box, axis)) >= 0.0f) ? box.halfExtents(axis)
-		                                                                : -box.halfExtents(axis);
-	}
-	return box.centerWorld + box.boxToWorldR * local;
-}
-
-inline bool testObbSatAxis(
-    const OrientedBox& a, const OrientedBox& b, const Vec3& axisCandidate, ObbSatResult& best) {
+inline bool testObbSatAxis(const OrientedBox& a,
+    const OrientedBox& b,
+    const Vec3& axisCandidate,
+    bool isFaceAxis,
+    bool faceOnA,
+    int axisA,
+    int axisB,
+    ObbSatResult& best) {
 	const float axisLen2 = axisCandidate.squaredNorm();
 	if (axisLen2 < MIN_SAT_AXIS_SQUARED_NORM) {
 		return true;
@@ -170,14 +169,24 @@ inline bool testObbSatAxis(
 		return false;
 	}
 
-	if (!best.intersects || overlap < best.penetration) {
-		// Keep the minimum-overlap axis as the contact normal candidate.
-		if (dot(axis, centerDelta) < 0.0f) {
-			axis = -axis;
-		}
+	if (dot(axis, centerDelta) < 0.0f) {
+		axis = -axis;
+	}
+
+	if (isFaceAxis && (!best.intersects || overlap < best.penetration)) {
 		best.intersects = true;
 		best.normalWorld = axis;
 		best.penetration = overlap;
+		best.referenceFaceOnA = faceOnA;
+		best.referenceAxis = faceOnA ? axisA : axisB;
+	}
+
+	if (!isFaceAxis && (!best.hasEdgeFeature || overlap < best.edgePenetration)) {
+		best.hasEdgeFeature = true;
+		best.edgeNormalWorld = axis;
+		best.edgePenetration = overlap;
+		best.edgeAxisA = axisA;
+		best.edgeAxisB = axisB;
 	}
 
 	return true;
@@ -188,15 +197,22 @@ inline ObbSatResult computeObbSat(const OrientedBox& a, const OrientedBox& b) {
 
 	// SAT checks face normals from both boxes and all edge-cross-edge axes.
 	for (int axis = 0; axis < 3; ++axis) {
-		if (!testObbSatAxis(a, b, obbAxis(a, axis), best))
+		if (!testObbSatAxis(a, b, obbAxis(a, axis), true, true, axis, -1, best))
 			return {};
-		if (!testObbSatAxis(a, b, obbAxis(b, axis), best))
+		if (!testObbSatAxis(a, b, obbAxis(b, axis), true, false, -1, axis, best))
 			return {};
 	}
 
 	for (int axisA = 0; axisA < 3; ++axisA) {
 		for (int axisB = 0; axisB < 3; ++axisB) {
-			if (!testObbSatAxis(a, b, cross(obbAxis(a, axisA), obbAxis(b, axisB)), best))
+			if (!testObbSatAxis(a,
+			        b,
+			        cross(obbAxis(a, axisA), obbAxis(b, axisB)),
+			        false,
+			        false,
+			        axisA,
+			        axisB,
+			        best))
 				return {};
 		}
 	}
@@ -204,16 +220,216 @@ inline ObbSatResult computeObbSat(const OrientedBox& a, const OrientedBox& b) {
 	return best;
 }
 
-inline ContactPoint makeObbContactPoint(
-    const OrientedBox& a, const OrientedBox& b, const Vec3& pointWorld, const ObbSatResult& sat) {
+inline ContactPoint makeObbContactPoint(const OrientedBox& a,
+    const OrientedBox& b,
+    const Vec3& pointAWorld,
+    const Vec3& pointBWorld,
+    const Vec3& normalWorld) {
 	ContactPoint contact;
 	contact.bodyA = a.body;
 	contact.bodyB = b.body;
 	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
-	contact.pointWorld = pointWorld;
-	contact.normalWorld = sat.normalWorld;
-	contact.penetration = sat.penetration;
+	contact.pointWorld = pointAWorld;
+	contact.pointBWorld = pointBWorld;
+	contact.normalWorld = normalizedOrZero(normalWorld);
+	contact.penetration = std::max(-dot(pointAWorld - pointBWorld, contact.normalWorld), 0.0f);
 	return contact;
+}
+
+inline std::array<Vec3, 4> boxFaceVertices(
+    const OrientedBox& box, int faceAxis, const Vec3& outwardWorld) {
+	const int tangentAxis0 = (faceAxis + 1) % 3;
+	const int tangentAxis1 = (faceAxis + 2) % 3;
+	const Vec3 faceNormal = obbAxis(box, faceAxis);
+	const float faceSign = dot(faceNormal, outwardWorld) >= 0.0f ? 1.0f : -1.0f;
+	const Vec3 faceCenter = box.centerWorld + faceNormal * (faceSign * box.halfExtents(faceAxis));
+	const Vec3 tangent0 = obbAxis(box, tangentAxis0) * box.halfExtents(tangentAxis0);
+	const Vec3 tangent1 = obbAxis(box, tangentAxis1) * box.halfExtents(tangentAxis1);
+
+	return {faceCenter - tangent0 - tangent1,
+	    faceCenter + tangent0 - tangent1,
+	    faceCenter + tangent0 + tangent1,
+	    faceCenter - tangent0 + tangent1};
+}
+
+inline std::vector<Vec3> clipPolygonAgainstPlane(
+    const std::vector<Vec3>& polygon, const Vec3& planeNormal, float planeOffset) {
+	std::vector<Vec3> clipped;
+	if (polygon.empty()) {
+		return clipped;
+	}
+
+	clipped.reserve(polygon.size() + 1);
+	Vec3 previous = polygon.back();
+	float previousDistance = dot(planeNormal, previous) - planeOffset;
+	bool previousInside = previousDistance <= POINT_INSIDE_OBB_TOLERANCE;
+
+	for (const Vec3& current : polygon) {
+		const float currentDistance = dot(planeNormal, current) - planeOffset;
+		const bool currentInside = currentDistance <= POINT_INSIDE_OBB_TOLERANCE;
+
+		if (currentInside != previousInside) {
+			const float denominator = previousDistance - currentDistance;
+			const float t = previousDistance / denominator;
+			clipped.push_back(previous + t * (current - previous));
+		}
+		if (currentInside) {
+			clipped.push_back(current);
+		}
+
+		previous = current;
+		previousDistance = currentDistance;
+		previousInside = currentInside;
+	}
+
+	return clipped;
+}
+
+inline int generateObbFaceContacts(const OrientedBox& a,
+    const OrientedBox& b,
+    const ObbSatResult& sat,
+    std::vector<ContactPoint>& contacts) {
+	const OrientedBox& reference = sat.referenceFaceOnA ? a : b;
+	const OrientedBox& incident = sat.referenceFaceOnA ? b : a;
+	const Vec3 referenceOutward = sat.referenceFaceOnA ? -sat.normalWorld : sat.normalWorld;
+	const Vec3 referenceCenter =
+	    reference.centerWorld + referenceOutward * reference.halfExtents(sat.referenceAxis);
+
+	const int referenceTangentAxis0 = (sat.referenceAxis + 1) % 3;
+	const int referenceTangentAxis1 = (sat.referenceAxis + 2) % 3;
+	const Vec3 referenceTangent0 = obbAxis(reference, referenceTangentAxis0);
+	const Vec3 referenceTangent1 = obbAxis(reference, referenceTangentAxis1);
+
+	const Vec3 incidentOutward = -referenceOutward;
+	int incidentAxis = 0;
+	float bestAlignment = std::abs(dot(incidentOutward, obbAxis(incident, 0)));
+	for (int axis = 1; axis < 3; ++axis) {
+		const float alignment = std::abs(dot(incidentOutward, obbAxis(incident, axis)));
+		if (alignment > bestAlignment) {
+			bestAlignment = alignment;
+			incidentAxis = axis;
+		}
+	}
+
+	const std::array<Vec3, 4> incidentVertices =
+	    boxFaceVertices(incident, incidentAxis, incidentOutward);
+	std::vector<Vec3> polygon(incidentVertices.begin(), incidentVertices.end());
+	polygon = clipPolygonAgainstPlane(polygon,
+	    referenceTangent0,
+	    dot(referenceTangent0, referenceCenter) + reference.halfExtents(referenceTangentAxis0));
+	polygon = clipPolygonAgainstPlane(polygon,
+	    -referenceTangent0,
+	    dot(-referenceTangent0, referenceCenter) + reference.halfExtents(referenceTangentAxis0));
+	polygon = clipPolygonAgainstPlane(polygon,
+	    referenceTangent1,
+	    dot(referenceTangent1, referenceCenter) + reference.halfExtents(referenceTangentAxis1));
+	polygon = clipPolygonAgainstPlane(polygon,
+	    -referenceTangent1,
+	    dot(-referenceTangent1, referenceCenter) + reference.halfExtents(referenceTangentAxis1));
+
+	int numAdded = 0;
+	for (const Vec3& incidentPoint : polygon) {
+		const float separation = dot(incidentPoint - referenceCenter, referenceOutward);
+		if (separation > POINT_INSIDE_OBB_TOLERANCE) {
+			continue;
+		}
+
+		const Vec3 referencePoint = incidentPoint - referenceOutward * separation;
+		const Vec3 pointA = sat.referenceFaceOnA ? referencePoint : incidentPoint;
+		const Vec3 pointB = sat.referenceFaceOnA ? incidentPoint : referencePoint;
+		contacts.push_back(makeObbContactPoint(a, b, pointA, pointB, sat.normalWorld));
+		++numAdded;
+	}
+
+	return numAdded;
+}
+
+struct BoxEdgeSegment {
+	Vec3 point0 = Vec3::Zero();
+	Vec3 point1 = Vec3::Zero();
+};
+
+inline BoxEdgeSegment supportEdge(
+    const OrientedBox& box, int edgeAxis, const Vec3& supportDirectionWorld) {
+	Vec3 local = Vec3::Zero();
+	for (int axis = 0; axis < 3; ++axis) {
+		if (axis != edgeAxis) {
+			local(axis) = dot(supportDirectionWorld, obbAxis(box, axis)) >= 0.0f
+			    ? box.halfExtents(axis)
+			    : -box.halfExtents(axis);
+		}
+	}
+
+	local(edgeAxis) = -box.halfExtents(edgeAxis);
+	const Vec3 point0 = box.centerWorld + box.boxToWorldR * local;
+	local(edgeAxis) = box.halfExtents(edgeAxis);
+	const Vec3 point1 = box.centerWorld + box.boxToWorldR * local;
+	return {point0, point1};
+}
+
+inline void closestPointsBetweenSegments(
+    const BoxEdgeSegment& edgeA, const BoxEdgeSegment& edgeB, Vec3& pointA, Vec3& pointB) {
+	const Vec3 directionA = edgeA.point1 - edgeA.point0;
+	const Vec3 directionB = edgeB.point1 - edgeB.point0;
+	const Vec3 startDelta = edgeA.point0 - edgeB.point0;
+	const float lengthA2 = dot(directionA, directionA);
+	const float lengthB2 = dot(directionB, directionB);
+	const float directionBStart = dot(directionB, startDelta);
+	float parameterA = 0.0f;
+	float parameterB = 0.0f;
+
+	if (lengthA2 <= MIN_SAT_AXIS_SQUARED_NORM && lengthB2 <= MIN_SAT_AXIS_SQUARED_NORM) {
+		pointA = edgeA.point0;
+		pointB = edgeB.point0;
+		return;
+	}
+
+	if (lengthA2 <= MIN_SAT_AXIS_SQUARED_NORM) {
+		parameterB = std::clamp(directionBStart / lengthB2, 0.0f, 1.0f);
+	} else {
+		const float directionAStart = dot(directionA, startDelta);
+		if (lengthB2 <= MIN_SAT_AXIS_SQUARED_NORM) {
+			parameterA = std::clamp(-directionAStart / lengthA2, 0.0f, 1.0f);
+		} else {
+			const float directionsDot = dot(directionA, directionB);
+			const float denominator = lengthA2 * lengthB2 - directionsDot * directionsDot;
+			if (denominator > MIN_SAT_AXIS_SQUARED_NORM) {
+				parameterA = std::clamp(
+				    (directionsDot * directionBStart - directionAStart * lengthB2) / denominator,
+				    0.0f,
+				    1.0f);
+			}
+
+			parameterB = (directionsDot * parameterA + directionBStart) / lengthB2;
+			if (parameterB < 0.0f) {
+				parameterB = 0.0f;
+				parameterA = std::clamp(-directionAStart / lengthA2, 0.0f, 1.0f);
+			} else if (parameterB > 1.0f) {
+				parameterB = 1.0f;
+				parameterA = std::clamp((directionsDot - directionAStart) / lengthA2, 0.0f, 1.0f);
+			}
+		}
+	}
+
+	pointA = edgeA.point0 + directionA * parameterA;
+	pointB = edgeB.point0 + directionB * parameterB;
+}
+
+inline int generateObbEdgeContact(const OrientedBox& a,
+    const OrientedBox& b,
+    const ObbSatResult& sat,
+    std::vector<ContactPoint>& contacts) {
+	if (!sat.hasEdgeFeature) {
+		return 0;
+	}
+
+	const BoxEdgeSegment edgeA = supportEdge(a, sat.edgeAxisA, -sat.edgeNormalWorld);
+	const BoxEdgeSegment edgeB = supportEdge(b, sat.edgeAxisB, sat.edgeNormalWorld);
+	Vec3 pointA;
+	Vec3 pointB;
+	closestPointsBetweenSegments(edgeA, edgeB, pointA, pointB);
+	contacts.push_back(makeObbContactPoint(a, b, pointA, pointB, sat.edgeNormalWorld));
+	return 1;
 }
 
 inline int generateObbContacts(
@@ -223,34 +439,12 @@ inline int generateObbContacts(
 		return 0;
 	}
 
-	int numAdded = 0;
-	const std::array<Vec3, 8> cornersA = boxWorldCorners(a);
-	const std::array<Vec3, 8> cornersB = boxWorldCorners(b);
-
-	// Use contained corners as a small manifold; fall back to a support midpoint
-	// for edge/edge style intersections where no corner lies inside.
-	for (const Vec3& corner : cornersA) {
-		if (pointInsideObb(corner, b)) {
-			contacts.push_back(makeObbContactPoint(a, b, corner, sat));
-			++numAdded;
-		}
+	const int faceContacts = generateObbFaceContacts(a, b, sat, contacts);
+	if (faceContacts > 0) {
+		return faceContacts;
 	}
 
-	for (const Vec3& corner : cornersB) {
-		if (pointInsideObb(corner, a)) {
-			contacts.push_back(makeObbContactPoint(a, b, corner, sat));
-			++numAdded;
-		}
-	}
-
-	if (numAdded == 0) {
-		const Vec3 pointA = supportPoint(a, -sat.normalWorld);
-		const Vec3 pointB = supportPoint(b, sat.normalWorld);
-		contacts.push_back(makeObbContactPoint(a, b, 0.5f * (pointA + pointB), sat));
-		++numAdded;
-	}
-
-	return numAdded;
+	return generateObbEdgeContact(a, b, sat, contacts);
 }
 
 inline int generateArticulationLinkBoxContacts(

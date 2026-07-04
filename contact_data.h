@@ -34,7 +34,8 @@ struct ContactPoint {
 	ContactBody bodyA;
 	ContactBody bodyB;
 
-	Vec3 pointWorld = Vec3::Zero();
+	Vec3 pointWorld = Vec3::Zero();   // Body A witness.
+	Vec3 pointBWorld = Vec3::Zero();  // Body B witness.
 	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
 	Vec3 tangent0World = Vec3(1.0f, 0.0f, 0.0f);
 	Vec3 tangent1World = Vec3(0.0f, 1.0f, 0.0f);
@@ -52,7 +53,7 @@ struct ContactPoint {
 	float muDynamic = DYNAMIC_FRICTION;
 	float restitution = RESTITUTION;
 
-	// K maps world-space impulse at pointWorld to velocity change at pointWorld.
+	// K maps a contact impulse to relative witness-point velocity change.
 	Mat3 effectiveInvMassMatrixWorld = Mat3::Zero();
 	float effectiveInvMassNormal = 0.0f;
 

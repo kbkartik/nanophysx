@@ -148,7 +148,7 @@ inline Vec3 bodyWorldVector(const ContactBody& body, const Vec3& vectorLocal) {
 inline CachedContactPoint makeCachedContactPoint(const ContactPoint& contact) {
 	CachedContactPoint cached;
 	const Vec3 bodyAPointWorld = contact.pointWorld;
-	const Vec3 bodyBPointWorld = contact.pointWorld + contact.normalWorld * contact.penetration;
+	const Vec3 bodyBPointWorld = contact.pointBWorld;
 
 	cached.localPointA = bodyLocalPoint(contact.bodyA, bodyAPointWorld);
 	cached.localPointB = bodyLocalPoint(contact.bodyB, bodyBPointWorld);
@@ -165,7 +165,7 @@ inline CachedContactPoint makeCachedContactPoint(const ContactPoint& contact) {
 inline CachedFrictionAnchor makeCachedFrictionAnchor(const ContactPoint& contact) {
 	CachedFrictionAnchor anchor;
 	const Vec3 bodyAPointWorld = contact.pointWorld;
-	const Vec3 bodyBPointWorld = contact.pointWorld + contact.normalWorld * contact.penetration;
+	const Vec3 bodyBPointWorld = contact.pointBWorld;
 
 	anchor.localPointA = bodyLocalPoint(contact.bodyA, bodyAPointWorld);
 	anchor.localPointB = bodyLocalPoint(contact.bodyB, bodyBPointWorld);
@@ -242,6 +242,7 @@ inline ContactPoint makeContactPointFromCached(const ContactManifold& manifold,
 	contact.bodyB = manifold.bodyB;
 	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
 	contact.pointWorld = point.pointWorld;
+	contact.pointBWorld = bodyWorldPoint(manifold.bodyB, point.localPointB);
 	contact.normalWorld = normalizedOrZero(bodyWorldVector(manifold.bodyB, point.normalLocalB));
 	contact.penetration = point.penetration;
 	contact.normalLambda = point.cachedNormalLambda * warmStartFactor;
@@ -301,8 +302,7 @@ struct ContactManifoldCache {
 		// Match in both bodies' local spaces, which is more stable than comparing
 		// raw world points while bodies are moving.
 		const Vec3 localPointA = bodyLocalPoint(contact.bodyA, contact.pointWorld);
-		const Vec3 localPointB = bodyLocalPoint(
-		    contact.bodyB, contact.pointWorld + contact.normalWorld * contact.penetration);
+		const Vec3 localPointB = bodyLocalPoint(contact.bodyB, contact.pointBWorld);
 		const Vec3 normalWorld = normalizedOrZero(contact.normalWorld);
 
 		const float matchDistance2 = matchDistance * matchDistance;
@@ -842,7 +842,10 @@ struct ContactManifoldCache {
 					solveRow.anchorIndex = anchorIndex;
 					solveRow.contact.bodyA = manifold.bodyA;
 					solveRow.contact.bodyB = manifold.bodyB;
-					solveRow.contact.pointWorld = anchor.pointWorld;
+					solveRow.contact.pointWorld =
+					    bodyWorldPoint(manifold.bodyA, anchor.localPointA);
+					solveRow.contact.pointBWorld =
+					    bodyWorldPoint(manifold.bodyB, anchor.localPointB);
 					solveRow.contact.normalWorld =
 					    normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
 					solveRow.contact.muStatic = patch.muStatic;

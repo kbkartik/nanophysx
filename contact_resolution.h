@@ -10,9 +10,9 @@
 #include "rigidbody.h"
 
 /*
-Collision detection emits ContactPoint rows. Each row says: bodyA and bodyB
-overlap at pointWorld, and the solver should push along normalWorld until the
-relative normal velocity is non-penetrating.
+Collision detection emits ContactPoint rows. Each row stores one witness on each
+body, and the solver should push along normalWorld until the relative normal
+velocity is non-penetrating.
 
 PGS solves those rows by measuring current relative velocity, computing the
 impulse change for one row, clamping the accumulated impulse to legal
@@ -196,13 +196,13 @@ inline void prepareContactPoint(ContactPoint& contact,
 	// Tangents are rebuilt during preparation so they can follow current
 	// relative motion while staying orthogonal to the collision normal.
 	const Vec3 velocityA = bodyPointVelocityWorld(contact.bodyA, contact.pointWorld);
-	const Vec3 velocityB = bodyPointVelocityWorld(contact.bodyB, contact.pointWorld);
+	const Vec3 velocityB = bodyPointVelocityWorld(contact.bodyB, contact.pointBWorld);
 	contact.normalWorld = normalizedOrZero(contact.normalWorld);
 	buildWorldTangents(
 	    contact.normalWorld, velocityA - velocityB, contact.tangent0World, contact.tangent1World);
 
 	const Mat3 K = computeBodyEffectiveMass(contact.bodyA, contact.pointWorld)
-	    + computeBodyEffectiveMass(contact.bodyB, contact.pointWorld);
+	    + computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld);
 	contact.effectiveInvMassMatrixWorld = K;
 
 	contact.effectiveInvMassNormal = effectiveInvMassAlong(K, contact.normalWorld);
@@ -225,7 +225,7 @@ inline void prepareContactPoint(ContactPoint& contact,
 
 inline Vec3 relativeContactVelocityWorld(const ContactPoint& contact) {
 	const Vec3 velocityA = bodyPointVelocityWorld(contact.bodyA, contact.pointWorld);
-	const Vec3 velocityB = bodyPointVelocityWorld(contact.bodyB, contact.pointWorld);
+	const Vec3 velocityB = bodyPointVelocityWorld(contact.bodyB, contact.pointBWorld);
 	return velocityA - velocityB;
 }
 
@@ -328,7 +328,7 @@ inline void applyBodyImpulse(ContactBody& body, const Vec3& pointWorld, const Ve
 
 inline void applyContactImpulse(ContactPoint& contact, const Vec3& impulseWorld) {
 	applyBodyImpulse(contact.bodyA, contact.pointWorld, impulseWorld);
-	applyBodyImpulse(contact.bodyB, contact.pointWorld, -impulseWorld);
+	applyBodyImpulse(contact.bodyB, contact.pointBWorld, -impulseWorld);
 }
 
 // Prepare all contact rows for the current solver step.
