@@ -77,8 +77,7 @@ struct ImplicitDriveRow {
 	Vec3 axisInChild = Vec3::Zero();
 	float accumulatedImpulse = 0.0f;
 	float maxImpulse = std::numeric_limits<float>::infinity();
-	ImplicitDriveCoefficients positionCoefficients;
-	ImplicitDriveCoefficients velocityCoefficients;
+	ImplicitDriveCoefficients coefficients;
 	Eigen::VectorXf jointDeltaVelocityPerImpulse;
 };
 
@@ -140,17 +139,11 @@ inline ImplicitDriveState prepareImplicitDrive(
 			row.maxImpulse = std::isfinite(joint.driveMaxForce[localDof])
 			    ? std::max(0.0f, joint.driveMaxForce[localDof]) * dt
 			    : std::numeric_limits<float>::infinity();
-			row.positionCoefficients = computeImplicitDriveCoefficients(joint.kp[localDof],
+			row.coefficients = computeImplicitDriveCoefficients(joint.kp[localDof],
 			    joint.kd[localDof],
 			    dt,
 			    response.response,
 			    positionError(localDof),
-			    joint.targetQd[localDof]);
-			row.velocityCoefficients = computeImplicitDriveCoefficients(joint.kp[localDof],
-			    joint.kd[localDof],
-			    dt,
-			    response.response,
-			    0.0f,
 			    joint.targetQd[localDof]);
 			row.jointDeltaVelocityPerImpulse = response.jointDeltaVelocityPerImpulse;
 			state.rows.push_back(row);
@@ -164,14 +157,12 @@ inline ImplicitDriveState prepareImplicitDrive(Articulation& articulation, float
 	return prepareImplicitDrive(articulation, dt, scratch);
 }
 
-inline void solveImplicitDriveIteration(
-    Articulation& articulation, ImplicitDriveState& state, bool positionCorrection) {
+inline void solveImplicitDriveIteration(Articulation& articulation, ImplicitDriveState& state) {
 	for (ImplicitDriveRow& row : state.rows) {
-		const ImplicitDriveCoefficients& coefficients =
-		    positionCorrection ? row.positionCoefficients : row.velocityCoefficients;
 		const float velocity = jointAxisRelativeVelocity(articulation, row.linkId, row.axisInChild);
-		const float impulse = row.accumulatedImpulse * coefficients.impulseMultiplier
-		    + velocity * coefficients.velocityMultiplier + coefficients.targetVelocityWithBias;
+		const float impulse = row.accumulatedImpulse * row.coefficients.impulseMultiplier
+		    + velocity * row.coefficients.velocityMultiplier
+		    + row.coefficients.targetVelocityWithBias;
 		const float clampedImpulse = std::clamp(impulse, -row.maxImpulse, row.maxImpulse);
 		const float deltaImpulse = clampedImpulse - row.accumulatedImpulse;
 		row.accumulatedImpulse = clampedImpulse;
@@ -203,7 +194,7 @@ inline void solveImplicitDriveVelocities(Articulation& articulation, float dt, i
 	}
 	ImplicitDriveState state = prepareImplicitDrive(articulation, dt);
 	for (int iteration = 0; iteration < iterations; ++iteration) {
-		solveImplicitDriveIteration(articulation, state, true);
+		solveImplicitDriveIteration(articulation, state);
 	}
 	finishImplicitDrive(articulation, state, dt);
 }

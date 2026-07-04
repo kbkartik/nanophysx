@@ -3,12 +3,13 @@
 #include "config.h"
 #include "contact_manifold.h"
 #include "contact_resolution.h"
+#include "joint_drive.h"
 #include "joint_limit.h"
 
 /*
 PGS solves one constraint row at a time and immediately exposes each velocity
-change to the rows that follow. Contact normals, friction anchors, and joint
-limits therefore share the same iteration loop.
+change to the rows that follow. Contact normals, friction anchors, joint drives,
+and joint limits therefore share the same iteration loop.
 */
 
 struct PGSSolverSettings {
@@ -25,6 +26,7 @@ struct ContactSolveState {
 
 struct PGSSolveState {
 	ContactSolveState contacts;
+	ImplicitDriveState jointDrives;
 	JointLimitState jointLimits;
 };
 
@@ -94,6 +96,7 @@ inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
 	state.contacts = prepareContactSolve(manifolds, contacts, dt, settings);
 
 	const ABAScratch scratch = prepareABAScratch(articulation);
+	state.jointDrives = prepareImplicitDrive(articulation, dt, scratch);
 	state.jointLimits = prepareJointLimits(articulation, scratch);
 	return state;
 }
@@ -106,6 +109,7 @@ inline void solvePGSIteration(ContactManifoldCache& manifolds,
     bool velocityIteration,
     const PGSSolverSettings& settings) {
 	solveContactIteration(manifolds, contacts, state.contacts);
+	solveImplicitDriveIteration(articulation, state.jointDrives);
 	solveJointLimitIteration(
 	    articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
 }
