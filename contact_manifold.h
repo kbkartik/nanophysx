@@ -743,11 +743,133 @@ struct ContactManifoldCache {
 		prioritizeContactRowsByPatch(contacts);
 	}
 
+	// Keep the deepest contact, then maximize tangent-plane spread.
+	std::vector<int> chooseReducedContactIndices(
+	    const std::vector<ContactPoint>& contacts, const std::vector<int>& candidateIndices) const {
+		const int targetCount = std::min(maxPointsPerManifold, MAX_POINTS_PER_CONTACT_MANIFOLD);
+		if (static_cast<int>(candidateIndices.size()) <= targetCount) {
+			return candidateIndices;
+		}
+
+		std::vector<int> selected;
+		selected.reserve(targetCount);
+
+		int deepestIndex = candidateIndices.front();
+		for (int candidateIndex : candidateIndices) {
+			if (contacts[candidateIndex].penetration > contacts[deepestIndex].penetration) {
+				deepestIndex = candidateIndex;
+			}
+		}
+		selected.push_back(deepestIndex);
+		if (targetCount == 1) {
+			return selected;
+		}
+
+		const Vec3 normalWorld = normalizedOrZero(contacts[deepestIndex].normalWorld);
+		auto tangentOffset = [&](int contactIndex, int originIndex) {
+			Vec3 offset = contacts[contactIndex].pointBWorld - contacts[originIndex].pointBWorld;
+			offset -= normalWorld * dot(offset, normalWorld);
+			return offset;
+		};
+		auto isSelected = [&](int contactIndex) {
+			return std::find(selected.begin(), selected.end(), contactIndex) != selected.end();
+		};
+
+		int farthestIndex = -1;
+		float farthestDistance2 = -1.0f;
+		for (int candidateIndex : candidateIndices) {
+			if (isSelected(candidateIndex)) {
+				continue;
+			}
+			const float distance2 = tangentOffset(candidateIndex, deepestIndex).squaredNorm();
+			if (distance2 > farthestDistance2) {
+				farthestDistance2 = distance2;
+				farthestIndex = candidateIndex;
+			}
+		}
+		selected.push_back(farthestIndex);
+		if (targetCount == 2) {
+			return selected;
+		}
+
+		const Vec3 baseline = tangentOffset(farthestIndex, deepestIndex);
+		int areaIndex = -1;
+		float largestArea2 = -1.0f;
+		for (int candidateIndex : candidateIndices) {
+			if (isSelected(candidateIndex)) {
+				continue;
+			}
+			const Vec3 offset = tangentOffset(candidateIndex, deepestIndex);
+			const float area2 = cross(baseline, offset).squaredNorm();
+			if (area2 > largestArea2) {
+				largestArea2 = area2;
+				areaIndex = candidateIndex;
+			}
+		}
+		selected.push_back(areaIndex);
+		if (targetCount == 3) {
+			return selected;
+		}
+
+		int spreadIndex = -1;
+		float largestMinimumDistance2 = -1.0f;
+		for (int candidateIndex : candidateIndices) {
+			if (isSelected(candidateIndex)) {
+				continue;
+			}
+
+			float minimumDistance2 = tangentOffset(candidateIndex, selected.front()).squaredNorm();
+			for (int selectedIndex : selected) {
+				minimumDistance2 = std::min(
+				    minimumDistance2, tangentOffset(candidateIndex, selectedIndex).squaredNorm());
+			}
+			if (minimumDistance2 > largestMinimumDistance2) {
+				largestMinimumDistance2 = minimumDistance2;
+				spreadIndex = candidateIndex;
+			}
+		}
+		selected.push_back(spreadIndex);
+		return selected;
+	}
+
+	// Reduce each ordered body pair independently.
+	void reduceContactRows(std::vector<ContactPoint>& contacts) const {
+		std::vector<ContactPoint> reducedContacts;
+		reducedContacts.reserve(contacts.size());
+		std::vector<bool> grouped(contacts.size(), false);
+
+		for (int firstIndex = 0; firstIndex < static_cast<int>(contacts.size()); ++firstIndex) {
+			if (grouped[firstIndex]) {
+				continue;
+			}
+
+			std::vector<int> candidateIndices;
+			for (int contactIndex = firstIndex; contactIndex < static_cast<int>(contacts.size());
+			    ++contactIndex) {
+				if (!grouped[contactIndex]
+				    && sameContactBody(contacts[firstIndex].bodyA, contacts[contactIndex].bodyA)
+				    && sameContactBody(contacts[firstIndex].bodyB, contacts[contactIndex].bodyB)) {
+					candidateIndices.push_back(contactIndex);
+					grouped[contactIndex] = true;
+				}
+			}
+
+			const std::vector<int> selectedIndices =
+			    chooseReducedContactIndices(contacts, candidateIndices);
+			for (int selectedIndex : selectedIndices) {
+				reducedContacts.push_back(contacts[selectedIndex]);
+			}
+		}
+
+		contacts.swap(reducedContacts);
+	}
+
 	// Contact update entry point
 
 	// Attach persistent normal/friction memory before contact preparation and solving.
 	void updateContacts(std::vector<ContactPoint>& contacts) {
 		++frameIndex;
+		reduceContactRows(contacts);
 
 		// Mark all points unmatched first. Generated contacts will claim matching
 		// points, and the rest get refreshed or pruned.
@@ -762,6 +884,7 @@ struct ContactManifoldCache {
 		}
 
 		appendStillValidCachedContacts(contacts);
+		reduceContactRows(contacts);
 		updateFrictionPatches(contacts);
 	}
 
