@@ -265,47 +265,32 @@ inline float clampFrictionImpulse(float proposed, float staticLimit, float dynam
 	return std::clamp(proposed, -dynamicLimit, dynamicLimit);
 }
 
-inline Vec3 updateFrictionLambda(ContactPoint& contact) {
-	const float oldFrictionLambda0 = contact.frictionLambda0;
-	const float oldFrictionLambda1 = contact.frictionLambda1;
-
+inline Vec3 updateFrictionLambda(ContactPoint& contact,
+    const Vec3& tangentWorld,
+    float frictionBias,
+    float& frictionLambda) {
+	const float oldFrictionLambda = frictionLambda;
 	if (contact.normalLambda <= 0.0f) {
-		contact.frictionLambda0 = 0.0f;
-		contact.frictionLambda1 = 0.0f;
-		return Vec3(-oldFrictionLambda0, -oldFrictionLambda1, 0.0f);
+		frictionLambda = 0.0f;
+		return tangentWorld * -oldFrictionLambda;
 	}
 
 	const Vec3 velocityWorld = relativeContactVelocityWorld(contact);
 	const Mat3& K = contact.effectiveInvMassMatrixWorld;
+	const float tangentEffectiveInvMass = effectiveInvMassAlong(K, tangentWorld);
 
-	// The simple friction path solves the two tangent rows independently using
-	// the diagonal of K. This is approximate but easy to inspect.
-	const float tangent0EffectiveInvMass = effectiveInvMassAlong(K, contact.tangent0World);
-	const float tangent1EffectiveInvMass = effectiveInvMassAlong(K, contact.tangent1World);
-
-	float deltaLambda0 = 0.0f;
-	if (tangent0EffectiveInvMass > MIN_EFFECTIVE_INVERSE_MASS) {
-		deltaLambda0 = -(dot(velocityWorld, contact.tangent0World) + contact.frictionBias0)
-		    / tangent0EffectiveInvMass;
+	float deltaLambda = 0.0f;
+	if (tangentEffectiveInvMass > MIN_EFFECTIVE_INVERSE_MASS) {
+		deltaLambda =
+		    -(dot(velocityWorld, tangentWorld) + frictionBias) / tangentEffectiveInvMass;
 	}
-
-	float deltaLambda1 = 0.0f;
-	if (tangent1EffectiveInvMass > MIN_EFFECTIVE_INVERSE_MASS) {
-		deltaLambda1 = -(dot(velocityWorld, contact.tangent1World) + contact.frictionBias1)
-		    / tangent1EffectiveInvMass;
-	}
-
-	const float proposed0 = oldFrictionLambda0 + deltaLambda0;
-	const float proposed1 = oldFrictionLambda1 + deltaLambda1;
 
 	const float staticLimit = std::max(0.0f, contact.muStatic * contact.normalLambda);
 	const float dynamicLimit = std::max(0.0f, contact.muDynamic * contact.normalLambda);
+	const float proposed = oldFrictionLambda + deltaLambda;
+	frictionLambda = clampFrictionImpulse(proposed, staticLimit, dynamicLimit);
 
-	contact.frictionLambda0 = clampFrictionImpulse(proposed0, staticLimit, dynamicLimit);
-	contact.frictionLambda1 = clampFrictionImpulse(proposed1, staticLimit, dynamicLimit);
-
-	return contact.tangent0World * (contact.frictionLambda0 - oldFrictionLambda0)
-	    + contact.tangent1World * (contact.frictionLambda1 - oldFrictionLambda1);
+	return tangentWorld * (frictionLambda - oldFrictionLambda);
 }
 
 // Apply contact impulse deltas to the addressed simulation object.
