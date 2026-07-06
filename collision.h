@@ -17,6 +17,11 @@ struct OrientedBox {
 	ContactBody body;
 };
 
+struct CollisionCandidatePair {
+	ContactBody bodyA;
+	ContactBody bodyB;
+};
+
 struct ObbSatResult {
 	bool intersects = false;
 	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
@@ -458,6 +463,61 @@ inline int generateAbaBoxContacts(
 	int numAdded = 0;
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
 		numAdded += generateArticulationLinkBoxContacts(articulation, linkId, box, contacts);
+	}
+	return numAdded;
+}
+
+inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulation,
+    RigidBody* box,
+    std::vector<CollisionCandidatePair>& candidatePairs) {
+	int numAdded = 0;
+	const ContactBody boxBody = makeRigidContactBody(box);
+	const ContactBody groundBody = makeStaticContactBody();
+
+	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
+		candidatePairs.push_back({makeArticulationLinkContactBody(articulation, linkId), boxBody});
+		++numAdded;
+	}
+
+	candidatePairs.push_back({boxBody, groundBody});
+	++numAdded;
+
+	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
+		candidatePairs.push_back(
+		    {makeArticulationLinkContactBody(articulation, linkId), groundBody});
+		++numAdded;
+	}
+
+	return numAdded;
+}
+
+inline int generateCandidatePairContacts(
+    const CollisionCandidatePair& candidatePair, std::vector<ContactPoint>& contacts) {
+	const ContactBody& bodyA = candidatePair.bodyA;
+	const ContactBody& bodyB = candidatePair.bodyB;
+
+	if (bodyA.type == ContactBodyType::ArticulationLink
+	    && bodyB.type == ContactBodyType::RigidBody) {
+		return generateArticulationLinkBoxContacts(
+		    bodyA.articulation, bodyA.linkId, bodyB.rigid, contacts);
+	}
+
+	if (bodyA.type == ContactBodyType::RigidBody && bodyB.type == ContactBodyType::Static) {
+		return generateBoxGroundContacts(bodyA.rigid, contacts);
+	}
+
+	if (bodyA.type == ContactBodyType::ArticulationLink && bodyB.type == ContactBodyType::Static) {
+		return generateArticulationLinkGroundContacts(bodyA.articulation, bodyA.linkId, contacts);
+	}
+
+	return 0;
+}
+
+inline int generateCandidatePairContacts(const std::vector<CollisionCandidatePair>& candidatePairs,
+    std::vector<ContactPoint>& contacts) {
+	int numAdded = 0;
+	for (const CollisionCandidatePair& candidatePair : candidatePairs) {
+		numAdded += generateCandidatePairContacts(candidatePair, contacts);
 	}
 	return numAdded;
 }
