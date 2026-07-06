@@ -1,5 +1,6 @@
 #pragma once
 
+#include "collision.h"
 #include "config.h"
 #include "contact_manifold.h"
 #include "contact_resolution.h"
@@ -144,4 +145,51 @@ inline void solvePGSConstraints(ContactManifoldCache& manifolds,
 	}
 
 	finishPGSSolve(manifolds, contacts, state);
+}
+
+// Advance the fixed first scene: one articulation, one rigid box, and z = 0 ground.
+inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
+    Articulation& articulation,
+    RigidBody& box,
+    std::vector<ContactPoint>& contacts,
+    float dt,
+    const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION),
+    const PGSSolverSettings& settings = {}) {
+	articulation.updateKinematics();
+	box.computeAuxiliaries();
+
+	box.applyForce(box.properties.mass * gravity);
+	Eigen::VectorXf appliedForces = Eigen::VectorXf::Zero(articulation.dofCount());
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			appliedForces(joint.dofOffset + localDof) = joint.tau[localDof];
+		}
+	}
+
+	const ABAScratch scratch = prepareABAScratch(articulation);
+	const Eigen::VectorXf accelerations =
+	    forwardDynamicsABA(articulation, appliedForces, gravity, scratch);
+	articulation.integrateJointVelocities(accelerations, dt);
+	box.integrateVelocities(dt);
+	articulation.updateKinematics();
+
+	std::vector<CollisionCandidatePair> candidatePairs;
+	generateArticulationBoxGroundCandidatePairs(&articulation, &box, candidatePairs);
+	contacts.clear();
+	generateCandidatePairContacts(candidatePairs, contacts);
+	solvePGSConstraints(manifolds, contacts, articulation, dt, settings);
+
+	articulation.integrateJointPositions(dt);
+	box.integratePosition(dt);
+	articulation.updateKinematics();
+	box.computeAuxiliaries();
+
+	box.clearAccumulators();
+	for (Link& link : articulation.links) {
+		Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			joint.setAppliedForce(localDof, 0.0f);
+		}
+	}
 }
