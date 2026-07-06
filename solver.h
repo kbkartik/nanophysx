@@ -29,6 +29,7 @@ struct PGSSolveState {
 	ContactSolveState contacts;
 	ImplicitDriveState jointDrives;
 	JointLimitState jointLimits;
+	Eigen::VectorXf velocityBeforeConstraints;
 };
 
 inline ContactSolveState prepareContactSolve(ContactManifoldCache& manifolds,
@@ -94,11 +95,18 @@ inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
     float dt,
     const PGSSolverSettings& settings) {
 	PGSSolveState state;
-	state.contacts = prepareContactSolve(manifolds, contacts, dt, settings);
+	state.velocityBeforeConstraints = Eigen::VectorXf::Zero(articulation.dofCount());
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			state.velocityBeforeConstraints(joint.dofOffset + localDof) = joint.qd[localDof];
+		}
+	}
 
 	const ABAScratch scratch = prepareABAScratch(articulation);
 	state.jointDrives = prepareImplicitDrive(articulation, dt, scratch);
 	state.jointLimits = prepareJointLimits(articulation, scratch);
+	state.contacts = prepareContactSolve(manifolds, contacts, dt, settings);
 	return state;
 }
 
@@ -121,13 +129,26 @@ inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, PGSSolveStat
 
 inline void finishPGSSolve(ContactManifoldCache& manifolds,
     const std::vector<ContactPoint>& contacts,
-    const PGSSolveState& state) {
+    Articulation& articulation,
+    const PGSSolveState& state,
+    float dt) {
 	finishContactSolve(manifolds, contacts, state.contacts);
+	if (dt <= 0.0f || state.velocityBeforeConstraints.size() != articulation.dofCount()) {
+		return;
+	}
+	for (Link& link : articulation.links) {
+		Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			const int globalDof = joint.dofOffset + localDof;
+			joint.setAcceleration(localDof,
+			    joint.qdd[localDof]
+			        + (joint.qd[localDof] - state.velocityBeforeConstraints(globalDof)) / dt);
+		}
+	}
+	articulation.updateKinematics();
 }
 
-// Call after predicting poses and generating contacts. The solved impulses
-// change velocities; the caller then rewinds predicted poses and integrates
-// once from the frame-start configuration.
+// Solve prepared contacts and articulation-internal rows without advancing poses.
 inline void solvePGSConstraints(ContactManifoldCache& manifolds,
     std::vector<ContactPoint>& contacts,
     Articulation& articulation,
@@ -144,7 +165,7 @@ inline void solvePGSConstraints(ContactManifoldCache& manifolds,
 		solvePGSIteration(manifolds, contacts, articulation, state, dt, true, settings);
 	}
 
-	finishPGSSolve(manifolds, contacts, state);
+	finishPGSSolve(manifolds, contacts, articulation, state, dt);
 }
 
 // Advance the fixed first scene: one articulation, one rigid box, and z = 0 ground.
