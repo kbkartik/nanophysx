@@ -178,7 +178,6 @@ inline Joint makeSphericalJoint(const Vec3& parentComToJoint,
 
 struct Link {
 	BodyProperties properties;
-	int parent = -1;
 	Joint joint;
 	Transform3 poseWorld = identityTransform3();
 	SpatialVec twistLocal = SpatialVec::Zero();
