@@ -127,19 +127,20 @@ inline ABAScratch prepareABAScratch(Articulation& articulation) {
 	}
 
 	// Backward setup pass: remove each joint's free motion and pass its remaining IA upward.
-	for (int linkId = articulation.linkCount() - 1; linkId >= 0; --linkId) {
-		const Link& link = articulation.links[linkId];
-		LinkABAScratch& linkScratch = scratch.links[linkId];
-		prepareJointABAScratch(articulation, linkId, linkScratch);
+	for (int jointId = articulation.jointCount() - 1; jointId >= 0; --jointId) {
+		const Joint& joint = articulation.links[jointId].joint;
+		const int childLink = joint.childLink;
+		LinkABAScratch& linkScratch = scratch.links[childLink];
+		prepareJointABAScratch(articulation, childLink, linkScratch);
 
-		if (link.parent < 0) {
+		if (joint.parentLink < 0) {
 			continue;
 		}
 		const SpatialMat childToParentForce = getInverseSpatialTransformationMat(
-		    link.joint.rotationParentToChild, link.joint.parentComToChildComInChild);
+		    joint.rotationParentToChild, joint.parentComToChildComInChild);
 		const SpatialMat reducedInertia =
 		    linkScratch.jointProjection * linkScratch.articulatedInertia;
-		scratch.links[link.parent].articulatedInertia +=
+		scratch.links[joint.parentLink].articulatedInertia +=
 		    childToParentForce * reducedInertia * linkScratch.parentToChildMotion;
 	}
 	return scratch;
@@ -210,48 +211,48 @@ inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 	}
 
 	// Backward bias pass: compute u and propagate each reduced force into the parent.
-	for (int linkId = articulation.linkCount() - 1; linkId >= 0; --linkId) {
-		const Link& link = articulation.links[linkId];
-		const Joint& joint = link.joint;
-		const LinkABAScratch& linkScratch = scratch.links[linkId];
+	for (int jointId = articulation.jointCount() - 1; jointId >= 0; --jointId) {
+		const Joint& joint = articulation.links[jointId].joint;
+		const int childLink = joint.childLink;
+		const LinkABAScratch& linkScratch = scratch.links[childLink];
 		const SpatialVec forceWithCoriolis =
-		    bias[linkId].biasForce + linkScratch.articulatedInertia * bias[linkId].coriolis;
+		    bias[childLink].biasForce + linkScratch.articulatedInertia * bias[childLink].coriolis;
 
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof]) {
 				continue;
 			}
-			bias[linkId].jointForce(localDof) = joint.tau[localDof]
+			bias[childLink].jointForce(localDof) = joint.tau[localDof]
 			    - spatialDotProduct(
 			        spatialTranspose(joint.motionSubspace(localDof)), forceWithCoriolis);
 		}
 
-		if (link.parent < 0) {
+		if (joint.parentLink < 0) {
 			continue;
 		}
 		const SpatialVec propagatedForce = forceWithCoriolis
-		    + projectedJointForce(linkScratch, bias[linkId].jointForce, joint.dofCount());
+		    + projectedJointForce(linkScratch, bias[childLink].jointForce, joint.dofCount());
 		const SpatialMat childToParentForce = getInverseSpatialTransformationMat(
 		    joint.rotationParentToChild, joint.parentComToChildComInChild);
-		bias[link.parent].biasForce += childToParentForce * propagatedForce;
+		bias[joint.parentLink].biasForce += childToParentForce * propagatedForce;
 	}
 
 	Eigen::VectorXf accelerations = Eigen::VectorXf::Zero(articulation.dofCount());
 	std::vector<SpatialVec> linkAccelerations(articulation.linkCount(), SpatialVec::Zero());
 	// Forward acceleration pass: recover qdd and each link's spatial acceleration.
-	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
-		Link& link = articulation.links[linkId];
-		Joint& joint = link.joint;
-		const LinkABAScratch& linkScratch = scratch.links[linkId];
+	for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
+		Joint& joint = articulation.links[jointId].joint;
+		const int childLink = joint.childLink;
+		const LinkABAScratch& linkScratch = scratch.links[childLink];
 		SpatialVec parentAccelerationInChild = SpatialVec::Zero();
-		if (link.parent >= 0) {
+		if (joint.parentLink >= 0) {
 			parentAccelerationInChild =
-			    linkScratch.parentToChildMotion * linkAccelerations[link.parent];
+			    linkScratch.parentToChildMotion * linkAccelerations[joint.parentLink];
 		}
 
 		const SpatialVec inertiaAcceleration =
 		    linkScratch.articulatedInertia * parentAccelerationInChild;
-		JointVector rhs = bias[linkId].jointForce;
+		JointVector rhs = bias[childLink].jointForce;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (!joint.dofLocked[localDof]) {
 				rhs(localDof) -= spatialDotProduct(
@@ -269,8 +270,8 @@ inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 			jointSpatialAcceleration +=
 			    joint.motionSubspace(localDof) * jointAcceleration(localDof);
 		}
-		linkAccelerations[linkId] =
-		    parentAccelerationInChild + bias[linkId].coriolis + jointSpatialAcceleration;
+		linkAccelerations[childLink] =
+		    parentAccelerationInChild + bias[childLink].coriolis + jointSpatialAcceleration;
 	}
 	return accelerations;
 }
