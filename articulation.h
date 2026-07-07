@@ -13,9 +13,10 @@
 /*
 Reduced-coordinate articulation data and kinematics.
 
-Each link owns the joint that connects it to its parent. The root link's joint
-connects it to the fixed base. Dynamics algorithms such as ABA operate on this
-state but live in their own headers.
+Each link owns the joint that connects it to its parent. A root link's joint
+connects it to the fixed base. Multiple root links form branches from that
+shared base. Dynamics algorithms such as ABA operate on this state but live in
+their own headers.
 */
 
 constexpr int MaxJointDofs = 3;
@@ -53,6 +54,8 @@ inline SpatialVec spatialCoriolisAtComFrame(const SpatialVec& parentVelocity,
 struct Joint {
 	JointType type = JointType::Revolute;
 	int dofOffset = 0;
+	int parentLink = -1;
+	int childLink = -1;
 
 	// Joint-frame geometry. These are the conventional e and d vectors.
 	Vec3 parentComToJoint = Vec3::Zero();  // e: parent COM -> joint, in parent frame.
@@ -185,18 +188,79 @@ struct Link {
 	}
 };
 
+struct TreeLink {
+	Link link;
+	Joint joint;
+	std::vector<TreeLink> children;
+	int index = -1;
+};
+
+struct ArticulationTree {
+	std::vector<TreeLink> children;
+};
+
+inline int numberLinks(TreeLink& tree, int index) {
+	tree.index = index++;
+	for (TreeLink& child : tree.children) {
+		index = numberLinks(child, index);
+	}
+	return index;
+}
+
+inline int numberLinks(ArticulationTree& tree, int index) {
+	for (TreeLink& child : tree.children) {
+		index = numberLinks(child, index);
+	}
+	return index;
+}
+
+inline bool isSerialTree(const TreeLink& tree) {
+	return tree.children.empty() || (tree.children.size() == 1 && isSerialTree(tree.children[0]));
+}
+
+inline bool isSerialTree(const ArticulationTree& tree) {
+	return tree.children.empty() || (tree.children.size() == 1 && isSerialTree(tree.children[0]));
+}
+
 struct Articulation {
 	Transform3 basePoseWorld = identityTransform3();
 	std::vector<Link> links;
 	int totalDofs = 0;
+	bool serialChain = true;
 
-	void addLink(Link link, Joint joint) {
-		assert(link.parent >= -1 && link.parent < linkCount());
+   private:
+	int appendLink(Link link, Joint joint, int parentLink) {
+		const int childLink = linkCount();
+		assert(parentLink >= -1 && parentLink < childLink);
 		assert(link.properties.mass > 0.0f);
+		joint.parentLink = parentLink;
+		joint.childLink = childLink;
 		joint.dofOffset = totalDofs;
 		totalDofs += joint.dofCount();
 		link.joint = joint;
 		links.push_back(link);
+		return childLink;
+	}
+
+	void addNumberedTree(const TreeLink& tree, int parentLink) {
+		assert(tree.index == linkCount());
+		const int childLink = appendLink(tree.link, tree.joint, parentLink);
+		for (const TreeLink& child : tree.children) {
+			addNumberedTree(child, childLink);
+		}
+	}
+
+   public:
+	void addTree(ArticulationTree tree) {
+		assert(links.empty());
+		assert(totalDofs == 0);
+		serialChain = isSerialTree(tree);
+		const int numberedLinks = numberLinks(tree, 0);
+		links.reserve(numberedLinks);
+		for (const TreeLink& child : tree.children) {
+			addNumberedTree(child, -1);
+		}
+		assert(linkCount() == numberedLinks);
 	}
 
 	int linkCount() const {
@@ -209,6 +273,10 @@ struct Articulation {
 
 	int dofCount() const {
 		return totalDofs;
+	}
+
+	bool isSerialChain() const {
+		return serialChain;
 	}
 
 	SpatialVec jointVelocityLocal(int linkId) const {
