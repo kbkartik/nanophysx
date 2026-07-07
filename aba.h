@@ -471,20 +471,21 @@ inline std::vector<SpatialVec> linkTwistsFromJointVelocityVector(
     const Articulation& articulation, const Eigen::VectorXf& jointVelocities) {
 	std::vector<SpatialVec> twists(articulation.linkCount(), SpatialVec::Zero());
 	// Forward kinematic pass: accumulate parent and joint twists in each child frame.
-	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
-		const Link& link = articulation.links[linkId];
+	for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
+		const Joint& joint = articulation.links[jointId].joint;
+		const int childLink = joint.childLink;
 		SpatialVec parentTwistInChild = SpatialVec::Zero();
-		if (link.parent >= 0) {
+		if (joint.parentLink >= 0) {
 			const SpatialMat parentToChildMotion = getSpatialTransformationMat(
-			    link.joint.rotationParentToChild, link.joint.parentComToChildComInChild);
-			parentTwistInChild = parentToChildMotion * twists[link.parent];
+			    joint.rotationParentToChild, joint.parentComToChildComInChild);
+			parentTwistInChild = parentToChildMotion * twists[joint.parentLink];
 		}
 		SpatialVec jointTwist = SpatialVec::Zero();
-		for (int localDof = 0; localDof < link.joint.dofCount(); ++localDof) {
-			jointTwist += link.joint.motionSubspace(localDof)
-			    * jointVelocities(link.joint.dofOffset + localDof);
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			jointTwist +=
+			    joint.motionSubspace(localDof) * jointVelocities(joint.dofOffset + localDof);
 		}
-		twists[linkId] = parentTwistInChild + jointTwist;
+		twists[childLink] = parentTwistInChild + jointTwist;
 	}
 	return twists;
 }

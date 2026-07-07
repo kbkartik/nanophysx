@@ -289,25 +289,26 @@ struct Articulation {
 	}
 
 	void updateKinematics() {
-		for (int linkId = 0; linkId < linkCount(); ++linkId) {
-			Link& link = links[linkId];
-			Joint& joint = link.joint;
+		for (int jointId = 0; jointId < jointCount(); ++jointId) {
+			Joint& joint = links[jointId].joint;
+			assert(joint.childLink == jointId);
+			Link& child = links[joint.childLink];
 			joint.updateRelativeTransform();
 
 			const Transform3& parentPose =
-			    link.parent >= 0 ? links[link.parent].poseWorld : basePoseWorld;
-			link.poseWorld.q =
+			    joint.parentLink >= 0 ? links[joint.parentLink].poseWorld : basePoseWorld;
+			child.poseWorld.q =
 			    (parentPose.q * joint.rotationParentToChild.conjugate()).normalized();
-			link.poseWorld.p =
-			    parentPose.p + rotate(link.poseWorld.q, joint.parentComToChildComInChild);
+			child.poseWorld.p =
+			    parentPose.p + rotate(child.poseWorld.q, joint.parentComToChildComInChild);
 
 			const SpatialMat parentToChildMotion = getSpatialTransformationMat(
 			    joint.rotationParentToChild, joint.parentComToChildComInChild);
 			SpatialVec parentVelocityInChild = SpatialVec::Zero();
-			if (link.parent >= 0) {
-				parentVelocityInChild = parentToChildMotion * links[link.parent].twistLocal;
+			if (joint.parentLink >= 0) {
+				parentVelocityInChild = parentToChildMotion * links[joint.parentLink].twistLocal;
 			}
-			link.twistLocal = parentVelocityInChild + jointVelocityLocal(linkId);
+			child.twistLocal = parentVelocityInChild + jointVelocityLocal(joint.childLink);
 		}
 	}
 
