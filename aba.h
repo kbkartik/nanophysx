@@ -186,9 +186,10 @@ inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 
 	std::vector<LinkBiasData> bias(articulation.linkCount());
 	// Initialize the velocity-dependent c and zero-acceleration force pA terms.
-	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
-		Link& link = articulation.links[linkId];
-		Joint& joint = link.joint;
+	for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
+		Joint& joint = articulation.links[jointId].joint;
+		const int childLink = joint.childLink;
+		Link& child = articulation.links[childLink];
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			const int globalDof = joint.dofOffset + localDof;
 			joint.setAppliedForce(localDof, appliedForces(globalDof));
@@ -196,16 +197,16 @@ inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 		}
 
 		SpatialVec parentVelocityInChild = SpatialVec::Zero();
-		if (link.parent >= 0) {
-			parentVelocityInChild = scratch.links[linkId].parentToChildMotion
-			    * articulation.links[link.parent].twistLocal;
+		if (joint.parentLink >= 0) {
+			parentVelocityInChild = scratch.links[childLink].parentToChildMotion
+			    * articulation.links[joint.parentLink].twistLocal;
 		}
-		bias[linkId].coriolis = spatialCoriolisAtComFrame(parentVelocityInChild,
-		    articulation.jointVelocityLocal(linkId),
+		bias[childLink].coriolis = spatialCoriolisAtComFrame(parentVelocityInChild,
+		    articulation.jointVelocityLocal(childLink),
 		    joint.parentComToChildComInChild);
-		const Vec3 gravityInLink = rotate(link.poseWorld.q.conjugate(), gravity);
-		bias[linkId].biasForce = spatialZeroAccelerationForceAtComFrame(
-		    link.properties.mass, gravityInLink, link.twistLocal, link.properties.inertiaBody);
+		const Vec3 gravityInLink = rotate(child.poseWorld.q.conjugate(), gravity);
+		bias[childLink].biasForce = spatialZeroAccelerationForceAtComFrame(
+		    child.properties.mass, gravityInLink, child.twistLocal, child.properties.inertiaBody);
 	}
 
 	// Backward bias pass: compute u and propagate each reduced force into the parent.
