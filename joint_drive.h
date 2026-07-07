@@ -15,17 +15,17 @@ inline JointVector sphericalDrivePositionError(const Articulation& articulation,
 	for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 		if (!joint.dofLocked[localDof]) {
 			targetRotationVector +=
-			    spatialMotionAngular(joint.motionSubspace(localDof)) * joint.targetQ[localDof];
+				spatialMotionAngular(joint.motionSubspace(localDof)) * joint.targetQ[localDof];
 		}
 	}
 	const Quat targetOrientation = quatFromRotationVector(targetRotationVector);
 	const Vec3 orientationError =
-	    rotationVectorFromQuat(joint.qQuat.conjugate() * targetOrientation);
+		rotationVectorFromQuat(joint.qQuat.conjugate() * targetOrientation);
 
 	JointVector error = JointVector::Zero();
 	for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 		error(localDof) =
-		    spatialMotionAngular(joint.motionSubspace(localDof)).dot(orientationError);
+			spatialMotionAngular(joint.motionSubspace(localDof)).dot(orientationError);
 	}
 	return error;
 }
@@ -51,11 +51,11 @@ inline Eigen::VectorXf buildAppliedForces(Articulation& articulation) {
 			float driveForce = 0.0f;
 			if (!joint.dofLocked[localDof] && joint.motorEnabled[localDof]) {
 				const float requestedDriveForce = joint.kp[localDof] * positionError(localDof)
-				    + joint.kd[localDof] * (joint.targetQd[localDof] - velocity);
+					+ joint.kd[localDof] * (joint.targetQd[localDof] - velocity);
 				const float maxDriveForce = std::max(0.0f, joint.driveMaxForce[localDof]);
 				driveForce = std::isfinite(maxDriveForce)
-				    ? std::clamp(requestedDriveForce, -maxDriveForce, maxDriveForce)
-				    : requestedDriveForce;
+					? std::clamp(requestedDriveForce, -maxDriveForce, maxDriveForce)
+					: requestedDriveForce;
 			}
 
 			joint.setAppliedForce(localDof, driveForce);
@@ -87,11 +87,11 @@ struct ImplicitDriveState {
 };
 
 inline ImplicitDriveCoefficients computeImplicitDriveCoefficients(float stiffness,
-    float damping,
-    float dt,
-    float response,
-    float positionError,
-    float targetVelocity) {
+	float damping,
+	float dt,
+	float response,
+	float positionError,
+	float targetVelocity) {
 	ImplicitDriveCoefficients coefficients;
 	const float a = dt * (dt * stiffness + damping);
 	const float b = dt * damping * targetVelocity;
@@ -103,7 +103,7 @@ inline ImplicitDriveCoefficients computeImplicitDriveCoefficients(float stiffnes
 }
 
 inline ImplicitDriveState prepareImplicitDrive(
-    Articulation& articulation, float dt, const ABAScratch& scratch) {
+	Articulation& articulation, float dt, const ABAScratch& scratch) {
 	ImplicitDriveState state;
 	state.velocityBeforeDrive = Eigen::VectorXf::Zero(articulation.dofCount());
 	for (const Link& link : articulation.links) {
@@ -124,11 +124,11 @@ inline ImplicitDriveState prepareImplicitDrive(
 				continue;
 			}
 			const Vec3 axisInChild =
-			    normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
+				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
 			const JointAxisImpulseResponse response =
-			    computeJointAxisImpulseResponse(articulation, linkId, localDof, scratch);
+				computeJointAxisImpulseResponse(articulation, linkId, localDof, scratch);
 			if (axisInChild.squaredNorm() == 0.0f
-			    || response.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
+				|| response.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;
 			}
 
@@ -137,14 +137,14 @@ inline ImplicitDriveState prepareImplicitDrive(
 			row.localDof = localDof;
 			row.axisInChild = axisInChild;
 			row.maxImpulse = std::isfinite(joint.driveMaxForce[localDof])
-			    ? std::max(0.0f, joint.driveMaxForce[localDof]) * dt
-			    : std::numeric_limits<float>::infinity();
+				? std::max(0.0f, joint.driveMaxForce[localDof]) * dt
+				: std::numeric_limits<float>::infinity();
 			row.coefficients = computeImplicitDriveCoefficients(joint.kp[localDof],
-			    joint.kd[localDof],
-			    dt,
-			    response.response,
-			    positionError(localDof),
-			    joint.targetQd[localDof]);
+				joint.kd[localDof],
+				dt,
+				response.response,
+				positionError(localDof),
+				joint.targetQd[localDof]);
 			row.jointDeltaVelocityPerImpulse = response.jointDeltaVelocityPerImpulse;
 			state.rows.push_back(row);
 		}
@@ -161,8 +161,8 @@ inline void solveImplicitDriveIteration(Articulation& articulation, ImplicitDriv
 	for (ImplicitDriveRow& row : state.rows) {
 		const float velocity = jointAxisRelativeVelocity(articulation, row.linkId, row.axisInChild);
 		const float impulse = row.accumulatedImpulse * row.coefficients.impulseMultiplier
-		    + velocity * row.coefficients.velocityMultiplier
-		    + row.coefficients.targetVelocityWithBias;
+			+ velocity * row.coefficients.velocityMultiplier
+			+ row.coefficients.targetVelocityWithBias;
 		const float clampedImpulse = std::clamp(impulse, -row.maxImpulse, row.maxImpulse);
 		const float deltaImpulse = clampedImpulse - row.accumulatedImpulse;
 		row.accumulatedImpulse = clampedImpulse;
@@ -172,7 +172,7 @@ inline void solveImplicitDriveIteration(Articulation& articulation, ImplicitDriv
 }
 
 inline void finishImplicitDrive(
-    Articulation& articulation, const ImplicitDriveState& state, float dt) {
+	Articulation& articulation, const ImplicitDriveState& state, float dt) {
 	if (dt <= 0.0f || state.velocityBeforeDrive.size() != articulation.dofCount()) {
 		return;
 	}
@@ -181,8 +181,8 @@ inline void finishImplicitDrive(
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			const int globalDof = joint.dofOffset + localDof;
 			joint.setAcceleration(localDof,
-			    joint.qdd[localDof]
-			        + (joint.qd[localDof] - state.velocityBeforeDrive(globalDof)) / dt);
+				joint.qdd[localDof]
+					+ (joint.qd[localDof] - state.velocityBeforeDrive(globalDof)) / dt);
 		}
 	}
 	articulation.updateKinematics();

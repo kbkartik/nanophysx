@@ -33,9 +33,9 @@ struct PGSSolveState {
 };
 
 inline ContactSolveState prepareContactSolve(ContactManifoldCache& manifolds,
-    std::vector<ContactPoint>& contacts,
-    float dt,
-    const PGSSolverSettings& settings) {
+	std::vector<ContactPoint>& contacts,
+	float dt,
+	const PGSSolverSettings& settings) {
 	manifolds.updateContacts(contacts);
 	prepareContactPoints(contacts, dt, settings.contactBaumgarte, settings.contactPenetrationSlop);
 	manifolds.applyNormalWarmStart(contacts);
@@ -47,8 +47,8 @@ inline ContactSolveState prepareContactSolve(ContactManifoldCache& manifolds,
 }
 
 inline void solveContactIteration(ContactManifoldCache& manifolds,
-    std::vector<ContactPoint>& contacts,
-    ContactSolveState& state) {
+	std::vector<ContactPoint>& contacts,
+	ContactSolveState& state) {
 	for (ContactPoint& contact : contacts) {
 		const float deltaLambda = updateNormalLambda(contact);
 		applyContactImpulse(contact, contact.normalWorld * deltaLambda);
@@ -58,17 +58,17 @@ inline void solveContactIteration(ContactManifoldCache& manifolds,
 	for (FrictionAnchorSolverRow& row : state.frictionRows) {
 		row.staticFrictionBroken = false;
 		const Vec3 deltaFrictionLambda0 = updateFrictionLambda(row.contact,
-		    row.contact.tangent0World,
-		    row.contact.frictionBias0,
-		    row.contact.frictionLambda0,
-		    row.staticFrictionBroken);
+			row.contact.tangent0World,
+			row.contact.frictionBias0,
+			row.contact.frictionLambda0,
+			row.staticFrictionBroken);
 		applyContactImpulse(row.contact, deltaFrictionLambda0);
 
 		const Vec3 deltaFrictionLambda1 = updateFrictionLambda(row.contact,
-		    row.contact.tangent1World,
-		    row.contact.frictionBias1,
-		    row.contact.frictionLambda1,
-		    row.staticFrictionBroken);
+			row.contact.tangent1World,
+			row.contact.frictionBias1,
+			row.contact.frictionLambda1,
+			row.staticFrictionBroken);
 		applyContactImpulse(row.contact, deltaFrictionLambda1);
 	}
 }
@@ -84,16 +84,16 @@ inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, ContactSolve
 }
 
 inline void finishContactSolve(ContactManifoldCache& manifolds,
-    const std::vector<ContactPoint>& contacts,
-    const ContactSolveState& state) {
+	const std::vector<ContactPoint>& contacts,
+	const ContactSolveState& state) {
 	manifolds.finishFrame(contacts, state.frictionRows);
 }
 
 inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
-    std::vector<ContactPoint>& contacts,
-    Articulation& articulation,
-    float dt,
-    const PGSSolverSettings& settings) {
+	std::vector<ContactPoint>& contacts,
+	Articulation& articulation,
+	float dt,
+	const PGSSolverSettings& settings) {
 	PGSSolveState state;
 	state.velocityBeforeConstraints = Eigen::VectorXf::Zero(articulation.dofCount());
 	for (const Link& link : articulation.links) {
@@ -111,16 +111,16 @@ inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
 }
 
 inline void solvePGSIteration(ContactManifoldCache& manifolds,
-    std::vector<ContactPoint>& contacts,
-    Articulation& articulation,
-    PGSSolveState& state,
-    float dt,
-    bool velocityIteration,
-    const PGSSolverSettings& settings) {
+	std::vector<ContactPoint>& contacts,
+	Articulation& articulation,
+	PGSSolveState& state,
+	float dt,
+	bool velocityIteration,
+	const PGSSolverSettings& settings) {
 	solveContactIteration(manifolds, contacts, state.contacts);
 	solveImplicitDriveIteration(articulation, state.jointDrives);
 	solveJointLimitIteration(
-	    articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
+		articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
 }
 
 inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, PGSSolveState& state) {
@@ -128,10 +128,10 @@ inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, PGSSolveStat
 }
 
 inline void finishPGSSolve(ContactManifoldCache& manifolds,
-    const std::vector<ContactPoint>& contacts,
-    Articulation& articulation,
-    const PGSSolveState& state,
-    float dt) {
+	const std::vector<ContactPoint>& contacts,
+	Articulation& articulation,
+	const PGSSolveState& state,
+	float dt) {
 	finishContactSolve(manifolds, contacts, state.contacts);
 	if (dt <= 0.0f || state.velocityBeforeConstraints.size() != articulation.dofCount()) {
 		return;
@@ -141,8 +141,8 @@ inline void finishPGSSolve(ContactManifoldCache& manifolds,
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			const int globalDof = joint.dofOffset + localDof;
 			joint.setAcceleration(localDof,
-			    joint.qdd[localDof]
-			        + (joint.qd[localDof] - state.velocityBeforeConstraints(globalDof)) / dt);
+				joint.qdd[localDof]
+					+ (joint.qd[localDof] - state.velocityBeforeConstraints(globalDof)) / dt);
 		}
 	}
 	articulation.updateKinematics();
@@ -150,10 +150,10 @@ inline void finishPGSSolve(ContactManifoldCache& manifolds,
 
 // Solve prepared contacts and articulation-internal rows without advancing poses.
 inline void solvePGSConstraints(ContactManifoldCache& manifolds,
-    std::vector<ContactPoint>& contacts,
-    Articulation& articulation,
-    float dt,
-    const PGSSolverSettings& settings = {}) {
+	std::vector<ContactPoint>& contacts,
+	Articulation& articulation,
+	float dt,
+	const PGSSolverSettings& settings = {}) {
 	PGSSolveState state = preparePGSSolve(manifolds, contacts, articulation, dt, settings);
 
 	for (int iteration = 0; iteration < settings.positionIterations; ++iteration) {
@@ -170,12 +170,12 @@ inline void solvePGSConstraints(ContactManifoldCache& manifolds,
 
 // Advance the fixed first scene: one articulation, one rigid box, and z = 0 ground.
 inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
-    Articulation& articulation,
-    RigidBody& box,
-    std::vector<ContactPoint>& contacts,
-    float dt,
-    const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION),
-    const PGSSolverSettings& settings = {}) {
+	Articulation& articulation,
+	RigidBody& box,
+	std::vector<ContactPoint>& contacts,
+	float dt,
+	const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION),
+	const PGSSolverSettings& settings = {}) {
 	articulation.updateKinematics();
 	box.computeAuxiliaries();
 
@@ -190,7 +190,7 @@ inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 
 	const ABAScratch scratch = prepareABAScratch(articulation);
 	const Eigen::VectorXf accelerations =
-	    forwardDynamicsABA(articulation, appliedForces, gravity, scratch);
+		forwardDynamicsABA(articulation, appliedForces, gravity, scratch);
 	articulation.integrateJointVelocities(accelerations, dt);
 	box.integrateVelocities(dt);
 	articulation.updateKinematics();

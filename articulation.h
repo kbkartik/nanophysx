@@ -25,7 +25,8 @@ using JointVector = Eigen::Matrix<float, MaxJointDofs, 1>;
 enum class JointType { Revolute, Spherical };
 
 inline SpatialVec spatialZeroAccelerationForceAtComFrame(
-    float mass, const Vec3& gravity, const SpatialVec& velocity, const Mat3& inertiaBody) {
+	float mass, const Vec3& gravity, const SpatialVec& velocity, const Mat3& inertiaBody) {
+	// initSerialLinks/initTreeLinks: isolated Zhat_i_A.
 	const Vec3 gravityForce = -mass * gravity;
 	const Vec3 angularVelocity = spatialMotionAngular(velocity);
 	const Vec3 gyroscopicTorque = cross(angularVelocity, inertiaBody * angularVelocity);
@@ -33,6 +34,7 @@ inline SpatialVec spatialZeroAccelerationForceAtComFrame(
 }
 
 inline SpatialMat spatialInertiaAtComFrame(const BodyProperties& body) {
+	// initSerialLinks/initTreeLinks: isolated Ihat_i_A.
 	SpatialMat inertia = SpatialMat::Zero();
 	inertia.block<3, 3>(0, 3) = body.mass * Mat3::Identity();
 	inertia.block<3, 3>(3, 0) = body.inertiaBody;
@@ -40,14 +42,15 @@ inline SpatialMat spatialInertiaAtComFrame(const BodyProperties& body) {
 }
 
 inline SpatialVec spatialCoriolisAtComFrame(const SpatialVec& parentVelocity,
-    const SpatialVec& jointVelocity,
-    const Vec3& parentComToChildComInChild) {
+	const SpatialVec& jointVelocity,
+	const Vec3& parentComToChildComInChild) {
+	// initSerialLinks/initTreeLinks: chat_i. Serial uses parent i - 1; tree uses h.
 	const Vec3 parentAngularVelocity = spatialMotionAngular(parentVelocity);
 	const Vec3 angularCoriolis = cross(parentAngularVelocity, spatialMotionAngular(jointVelocity));
 	const Vec3 linearCoriolis =
-	    cross(parentAngularVelocity, cross(parentAngularVelocity, parentComToChildComInChild))
-	    + 2.0f * cross(parentAngularVelocity, spatialMotionLinear(jointVelocity))
-	    + cross(spatialMotionAngular(jointVelocity), spatialMotionLinear(jointVelocity));
+		cross(parentAngularVelocity, cross(parentAngularVelocity, parentComToChildComInChild))
+		+ 2.0f * cross(parentAngularVelocity, spatialMotionLinear(jointVelocity))
+		+ cross(spatialMotionAngular(jointVelocity), spatialMotionLinear(jointVelocity));
 	return makeSpatialMotion(angularCoriolis, linearCoriolis);
 }
 
@@ -76,11 +79,11 @@ struct Joint {
 	std::array<float, MaxJointDofs> kp = {DEFAULT_JOINT_KP, DEFAULT_JOINT_KP, DEFAULT_JOINT_KP};
 	std::array<float, MaxJointDofs> kd = {DEFAULT_JOINT_KD, DEFAULT_JOINT_KD, DEFAULT_JOINT_KD};
 	std::array<float, MaxJointDofs> driveMaxForce = {
-	    DEFAULT_MAX_DRIVE_FORCE, DEFAULT_MAX_DRIVE_FORCE, DEFAULT_MAX_DRIVE_FORCE};
+		DEFAULT_MAX_DRIVE_FORCE, DEFAULT_MAX_DRIVE_FORCE, DEFAULT_MAX_DRIVE_FORCE};
 	std::array<float, MaxJointDofs> limitLower = {
-	    DEFAULT_JOINT_LIMIT_LOWER, DEFAULT_JOINT_LIMIT_LOWER, DEFAULT_JOINT_LIMIT_LOWER};
+		DEFAULT_JOINT_LIMIT_LOWER, DEFAULT_JOINT_LIMIT_LOWER, DEFAULT_JOINT_LIMIT_LOWER};
 	std::array<float, MaxJointDofs> limitUpper = {
-	    DEFAULT_JOINT_LIMIT_UPPER, DEFAULT_JOINT_LIMIT_UPPER, DEFAULT_JOINT_LIMIT_UPPER};
+		DEFAULT_JOINT_LIMIT_UPPER, DEFAULT_JOINT_LIMIT_UPPER, DEFAULT_JOINT_LIMIT_UPPER};
 	std::array<bool, MaxJointDofs> limitsEnabled = {true, true, true};
 	std::array<bool, MaxJointDofs> motorEnabled = {true, true, true};
 	std::array<bool, MaxJointDofs> dofLocked = {false, false, false};
@@ -132,13 +135,13 @@ struct Joint {
 	void updateRelativeTransform() {
 		if (type == JointType::Revolute) {
 			rotationParentToChild =
-			    (Quat(Eigen::AngleAxisf(-q[0], axis)) * restRotationParentToChild).normalized();
+				(Quat(Eigen::AngleAxisf(-q[0], axis)) * restRotationParentToChild).normalized();
 		} else {
 			rotationParentToChild =
-			    (qQuat.conjugate().normalized() * restRotationParentToChild).normalized();
+				(qQuat.conjugate().normalized() * restRotationParentToChild).normalized();
 		}
 		parentComToChildComInChild =
-		    jointToChildCom + rotate(rotationParentToChild, parentComToJoint);
+			jointToChildCom + rotate(rotationParentToChild, parentComToJoint);
 	}
 
 	Transform3 relativeTransform() const {
@@ -150,9 +153,9 @@ struct Joint {
 };
 
 inline Joint makeRevoluteJoint(const Vec3& axis,
-    const Vec3& parentComToJoint,
-    const Vec3& jointToChildCom,
-    const Quat& restRotationParentToChild = Quat::Identity()) {
+	const Vec3& parentComToJoint,
+	const Vec3& jointToChildCom,
+	const Quat& restRotationParentToChild = Quat::Identity()) {
 	Joint joint;
 	joint.type = JointType::Revolute;
 	joint.axis = normalizedOrZero(axis);
@@ -164,9 +167,9 @@ inline Joint makeRevoluteJoint(const Vec3& axis,
 }
 
 inline Joint makeSphericalJoint(const Vec3& parentComToJoint,
-    const Vec3& jointToChildCom,
-    const Quat& restRotationParentToChild = Quat::Identity(),
-    const Quat& orientation = Quat::Identity()) {
+	const Vec3& jointToChildCom,
+	const Quat& restRotationParentToChild = Quat::Identity(),
+	const Quat& orientation = Quat::Identity()) {
 	Joint joint;
 	joint.type = JointType::Spherical;
 	joint.parentComToJoint = parentComToJoint;
@@ -199,6 +202,7 @@ struct ArticulationTree {
 };
 
 inline int numberLinks(TreeLink& tree, int index) {
+	// number_tree_links: idx is index. This code starts at 0 for vector indices.
 	tree.index = index++;
 	for (TreeLink& child : tree.children) {
 		index = numberLinks(child, index);
@@ -288,6 +292,8 @@ struct Articulation {
 	}
 
 	void updateKinematics() {
+		// compSerialLinkVelocities and compTreeLinkVelocities share this pass.
+		// Serial uses h = i - 1; tree uses h = joint.parentLink.
 		for (int jointId = 0; jointId < jointCount(); ++jointId) {
 			Joint& joint = links[jointId].joint;
 			assert(joint.childLink == jointId);
@@ -295,18 +301,20 @@ struct Articulation {
 			joint.updateRelativeTransform();
 
 			const Transform3& parentPose =
-			    joint.parentLink >= 0 ? links[joint.parentLink].poseWorld : basePoseWorld;
+				joint.parentLink >= 0 ? links[joint.parentLink].poseWorld : basePoseWorld;
 			child.poseWorld.q =
-			    (parentPose.q * joint.rotationParentToChild.conjugate()).normalized();
+				(parentPose.q * joint.rotationParentToChild.conjugate()).normalized();
 			child.poseWorld.p =
-			    parentPose.p + rotate(child.poseWorld.q, joint.parentComToChildComInChild);
+				parentPose.p + rotate(child.poseWorld.q, joint.parentComToChildComInChild);
 
+			// parentToChildMotion is _i X_h, built from R and r.
 			const SpatialMat parentToChildMotion = getSpatialTransformationMat(
-			    joint.rotationParentToChild, joint.parentComToChildComInChild);
+				joint.rotationParentToChild, joint.parentComToChildComInChild);
 			SpatialVec parentVelocityInChild = SpatialVec::Zero();
 			if (joint.parentLink >= 0) {
 				parentVelocityInChild = parentToChildMotion * links[joint.parentLink].twistLocal;
 			}
+			// child.twistLocal stores omega_i and v_i.
 			child.twistLocal = parentVelocityInChild + jointVelocityLocal(joint.childLink);
 		}
 	}
@@ -317,7 +325,7 @@ struct Articulation {
 		const Vec3 rotationVector = rotationVectorFromQuat(orientation);
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			components(localDof) =
-			    spatialMotionAngular(joint.motionSubspace(localDof)).dot(rotationVector);
+				spatialMotionAngular(joint.motionSubspace(localDof)).dot(rotationVector);
 		}
 		return components;
 	}
@@ -327,7 +335,7 @@ struct Articulation {
 		Vec3 rotationVector = Vec3::Zero();
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			rotationVector +=
-			    spatialMotionAngular(joint.motionSubspace(localDof)) * components(localDof);
+				spatialMotionAngular(joint.motionSubspace(localDof)) * components(localDof);
 		}
 		return quatFromRotationVector(rotationVector);
 	}
@@ -370,8 +378,8 @@ struct Articulation {
 			}
 
 			const Vec3 angularVelocity(joint.dofLocked[0] ? 0.0f : joint.qd[0],
-			    joint.dofLocked[1] ? 0.0f : joint.qd[1],
-			    joint.dofLocked[2] ? 0.0f : joint.qd[2]);
+				joint.dofLocked[1] ? 0.0f : joint.qd[1],
+				joint.dofLocked[2] ? 0.0f : joint.qd[2]);
 			const Quat deltaRotation = quatFromRotationVector(angularVelocity * dt);
 			Quat nextOrientation = (joint.qQuat * deltaRotation).normalized();
 			enforceSphericalLockedAxes(linkId, nextOrientation);

@@ -10,25 +10,30 @@
 /*
 Articulated-body forward dynamics and impulse response.
 
-Notation follows the usual ABA derivation while descriptive names keep the
-implementation readable:
-- IA: articulated inertia
-- Xup: parent-to-child motion transform
-- U = IA * S
-- D = S^T * U
+The serial and tree pseudocode use the same traversal here. A serial chain is
+the special case where parent h is link i - 1; a tree reads h from
+joint.parentLink. Link indices are numbered so parents appear before children.
+
+Pseudocode symbol map:
+- childLink: i, or k for the impulse link
+- joint.parentLink: h
+- parentToChildMotion: _i X_h
+- childToParentForce: _h X_i
+- motionSubspace(localDof): s_i, or one column of S_i
 */
 
 using JointMatrix = Eigen::Matrix<float, MaxJointDofs, MaxJointDofs>;
 using JointSpatialVectors = std::array<SpatialVec, MaxJointDofs>;
 
+// Shared ABA setup.
 struct LinkABAScratch {
-	SpatialMat articulatedInertia = SpatialMat::Zero();   // IA
-	SpatialMat parentToChildMotion = SpatialMat::Zero();  // Xup
+	SpatialMat articulatedInertia = SpatialMat::Zero();	  // pseudocode: Ihat_i_A
+	SpatialMat parentToChildMotion = SpatialMat::Zero();  // pseudocode: _i X_h
 	JointSpatialVectors projectedInertia = {
-	    SpatialVec::Zero(), SpatialVec::Zero(), SpatialVec::Zero()};  // U = IA * S
-	JointMatrix jointInertia = JointMatrix::Zero();                   // D = S^T * U
-	JointMatrix inverseJointInertia = JointMatrix::Zero();            // D^-1
-	SpatialMat jointProjection = SpatialMat::Identity();              // I - U D^-1 S^T
+		SpatialVec::Zero(), SpatialVec::Zero(), SpatialVec::Zero()};  // Ihat_i_A * s_i
+	JointMatrix jointInertia = JointMatrix::Zero();					  // s_i^T Ihat_i_A s_i
+	JointMatrix inverseJointInertia = JointMatrix::Zero();			  // inv(s_i^T Ihat_i_A s_i)
+	SpatialMat jointProjection = SpatialMat::Identity();  // 1 - Ihat_i_A S_i D_i^-1 S_i^T
 };
 
 // Temporary intermediate values computed from the current joint poses and inertias.
@@ -43,14 +48,19 @@ struct ImpulseResponseResult {
 	Eigen::VectorXf jointDeltaVelocity;
 };
 
+enum class ImpulseVelocityRecovery {
+	PathToImpulseLink,
+	WholeTree,
+};
+
 // Six local basis-impulse responses provide a linear response for any impulse.
-struct TestImpulseResponse {
+struct LinkImpulseResponseBasis {
 	std::array<SpatialVec, 6> linkResponses = {SpatialVec::Zero(),
-	    SpatialVec::Zero(),
-	    SpatialVec::Zero(),
-	    SpatialVec::Zero(),
-	    SpatialVec::Zero(),
-	    SpatialVec::Zero()};
+		SpatialVec::Zero(),
+		SpatialVec::Zero(),
+		SpatialVec::Zero(),
+		SpatialVec::Zero(),
+		SpatialVec::Zero()};
 
 	// Reconstruct this link's local delta velocity by linear combination of the basis responses.
 	SpatialVec response(const SpatialVec& impulse) const {
@@ -62,15 +72,15 @@ struct TestImpulseResponse {
 	}
 };
 
-// Compute one joint's U, D, D^-1, and elimination projection from its current IA.
-inline void prepareJointABAScratch(
-    const Articulation& articulation, int linkId, LinkABAScratch& linkScratch) {
+// Compute one joint's Ihat_i_A s_i, s_i^T Ihat_i_A s_i, inverse, and reduction.
+inline void prepareJointABATerms(
+	const Articulation& articulation, int linkId, LinkABAScratch& linkScratch) {
 	const Joint& joint = articulation.links[linkId].joint;
 	JointSpatialVectors fullProjectedInertia = {
-	    SpatialVec::Zero(), SpatialVec::Zero(), SpatialVec::Zero()};
+		SpatialVec::Zero(), SpatialVec::Zero(), SpatialVec::Zero()};
 	JointMatrix solverJointInertia = JointMatrix::Zero();
 
-	// Compute U = IA * S while excluding locked DOFs from the solver data.
+	// Build Ihat_i_A * s_i while excluding locked DOFs from the solver data.
 	for (int row = 0; row < joint.dofCount(); ++row) {
 		fullProjectedInertia[row] = linkScratch.articulatedInertia * joint.motionSubspace(row);
 		if (joint.dofLocked[row]) {
@@ -80,11 +90,11 @@ inline void prepareJointABAScratch(
 		linkScratch.projectedInertia[row] = fullProjectedInertia[row];
 	}
 
-	// Build the physical D = S^T * U and its lock-aware solver copy.
+	// Build s_i^T Ihat_i_A s_i and its lock-aware solver copy.
 	for (int row = 0; row < joint.dofCount(); ++row) {
 		for (int column = 0; column < joint.dofCount(); ++column) {
 			linkScratch.jointInertia(row, column) = spatialDotProduct(
-			    spatialTranspose(joint.motionSubspace(row)), fullProjectedInertia[column]);
+				spatialTranspose(joint.motionSubspace(row)), fullProjectedInertia[column]);
 			if (!joint.dofLocked[row] && !joint.dofLocked[column]) {
 				solverJointInertia(row, column) = linkScratch.jointInertia(row, column);
 			}
@@ -94,20 +104,20 @@ inline void prepareJointABAScratch(
 	// Invert the active joint-space inertia block.
 	if (joint.dofCount() == 1) {
 		linkScratch.inverseJointInertia(0, 0) =
-		    1.0f / std::max(MIN_JOINT_INERTIA, solverJointInertia(0, 0));
+			1.0f / std::max(MIN_JOINT_INERTIA, solverJointInertia(0, 0));
 	} else {
 		const int dofs = joint.dofCount();
 		linkScratch.inverseJointInertia.topLeftCorner(dofs, dofs) =
-		    solverJointInertia.topLeftCorner(dofs, dofs).inverse();
+			solverJointInertia.topLeftCorner(dofs, dofs).inverse();
 	}
 
-	// Form the joint-elimination projection I - U D^-1 S^T.
+	// Form the reduction from propagateImpulse and treeFwdDynamics.
 	linkScratch.jointProjection = SpatialMat::Identity();
 	for (int row = 0; row < joint.dofCount(); ++row) {
 		for (int column = 0; column < joint.dofCount(); ++column) {
 			linkScratch.jointProjection -= linkScratch.projectedInertia[row]
-			    * linkScratch.inverseJointInertia(row, column)
-			    * spatialTranspose(joint.motionSubspace(column));
+				* linkScratch.inverseJointInertia(row, column)
+				* spatialTranspose(joint.motionSubspace(column));
 		}
 	}
 }
@@ -118,38 +128,40 @@ inline ABAScratch prepareABAScratch(Articulation& articulation) {
 
 	ABAScratch scratch;
 	scratch.links.resize(articulation.linkCount());
-	// Initialize each link with its isolated IA and parent-to-child Xup.
+	// initSerialLinks/initTreeLinks: initialize Ihat_i_A and _i X_h.
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Link& link = articulation.links[linkId];
 		LinkABAScratch& linkScratch = scratch.links[linkId];
 		linkScratch.articulatedInertia = link.spatialInertia();
 		linkScratch.parentToChildMotion = getSpatialTransformationMat(
-		    link.joint.rotationParentToChild, link.joint.parentComToChildComInChild);
+			link.joint.rotationParentToChild, link.joint.parentComToChildComInChild);
 	}
 
-	// Backward setup pass: remove each joint's free motion and pass its remaining IA upward.
+	// treeFwdDynamics backward IA pass. Serial switches to h = i - 1; tree uses parentLink.
 	for (int jointId = articulation.jointCount() - 1; jointId >= 0; --jointId) {
 		const Joint& joint = articulation.links[jointId].joint;
 		const int childLink = joint.childLink;
 		LinkABAScratch& linkScratch = scratch.links[childLink];
-		prepareJointABAScratch(articulation, childLink, linkScratch);
+		prepareJointABATerms(articulation, childLink, linkScratch);
 
 		if (joint.parentLink < 0) {
 			continue;
 		}
 		const SpatialMat childToParentForce = getInverseSpatialTransformationMat(
-		    joint.rotationParentToChild, joint.parentComToChildComInChild);
+			joint.rotationParentToChild, joint.parentComToChildComInChild);
+		// childToParentForce is _h X_i in the pseudocode.
+		// reducedInertia is the bracketed Ihat_i_A term in treeFwdDynamics.
 		const SpatialMat reducedInertia =
-		    linkScratch.jointProjection * linkScratch.articulatedInertia;
+			linkScratch.jointProjection * linkScratch.articulatedInertia;
 		scratch.links[joint.parentLink].articulatedInertia +=
-		    childToParentForce * reducedInertia * linkScratch.parentToChildMotion;
+			childToParentForce * reducedInertia * linkScratch.parentToChildMotion;
 	}
 	return scratch;
 }
 
 // Multiply only the active top-left DOF block of a fixed-size joint matrix.
 inline JointVector multiplyJointMatrix(
-    const JointMatrix& matrix, const JointVector& vector, int dofCount) {
+	const JointMatrix& matrix, const JointVector& vector, int dofCount) {
 	JointVector result = JointVector::Zero();
 	for (int row = 0; row < dofCount; ++row) {
 		for (int column = 0; column < dofCount; ++column) {
@@ -159,11 +171,11 @@ inline JointVector multiplyJointMatrix(
 	return result;
 }
 
-// Compute the spatial force U D^-1 v produced by a joint-space vector v.
-inline SpatialVec projectedJointForce(
-    const LinkABAScratch& linkScratch, const JointVector& jointVector, int dofCount) {
+// Compute Ihat_i_A * s_i * inv(s_i^T Ihat_i_A s_i) * v.
+inline SpatialVec jointSpaceVectorToProjectedForce(
+	const LinkABAScratch& linkScratch, const JointVector& jointVector, int dofCount) {
 	const JointVector coefficients =
-	    multiplyJointMatrix(linkScratch.inverseJointInertia, jointVector, dofCount);
+		multiplyJointMatrix(linkScratch.inverseJointInertia, jointVector, dofCount);
 	SpatialVec force = SpatialVec::Zero();
 	for (int localDof = 0; localDof < dofCount; ++localDof) {
 		force += linkScratch.projectedInertia[localDof] * coefficients(localDof);
@@ -171,23 +183,20 @@ inline SpatialVec projectedJointForce(
 	return force;
 }
 
-// Solve qdd = M(q)^-1 (tau - bias) without forming the global mass matrix M.
-inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
-    const Eigen::VectorXf& appliedForces,
-    const Vec3& gravity,
-    const ABAScratch& scratch) {
-	if (appliedForces.size() != articulation.dofCount()) {
-		throw std::invalid_argument("forwardDynamicsABA force size must match articulation DOFs");
-	}
+// Forward dynamics.
+struct ForwardDynamicsLinkData {
+	SpatialVec biasForce = SpatialVec::Zero();	   // pseudocode: Zhat_i_A
+	SpatialVec coriolis = SpatialVec::Zero();	   // pseudocode: chat_i
+	JointVector jointForce = JointVector::Zero();  // active numerator for qdd_i
+};
 
-	struct LinkBiasData {
-		SpatialVec biasForce = SpatialVec::Zero();     // pA
-		SpatialVec coriolis = SpatialVec::Zero();      // c
-		JointVector jointForce = JointVector::Zero();  // u
-	};
-
-	std::vector<LinkBiasData> bias(articulation.linkCount());
-	// Initialize the velocity-dependent c and zero-acceleration force pA terms.
+inline std::vector<ForwardDynamicsLinkData> initializeForwardDynamicsData(
+	Articulation& articulation,
+	const Eigen::VectorXf& appliedForces,
+	const Vec3& gravity,
+	const ABAScratch& scratch) {
+	std::vector<ForwardDynamicsLinkData> data(articulation.linkCount());
+	// initSerialLinks/initTreeLinks: initialize chat_i and Zhat_i_A.
 	for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
 		Joint& joint = articulation.links[jointId].joint;
 		const int childLink = joint.childLink;
@@ -198,70 +207,85 @@ inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 			joint.setAcceleration(localDof, 0.0f);
 		}
 
+		// Serial uses parent i - 1; tree uses parent h = joint.parentLink.
 		SpatialVec parentVelocityInChild = SpatialVec::Zero();
 		if (joint.parentLink >= 0) {
 			parentVelocityInChild = scratch.links[childLink].parentToChildMotion
-			    * articulation.links[joint.parentLink].twistLocal;
+				* articulation.links[joint.parentLink].twistLocal;
 		}
-		bias[childLink].coriolis = spatialCoriolisAtComFrame(parentVelocityInChild,
-		    articulation.jointVelocityLocal(childLink),
-		    joint.parentComToChildComInChild);
+		data[childLink].coriolis = spatialCoriolisAtComFrame(parentVelocityInChild,
+			articulation.jointVelocityLocal(childLink),
+			joint.parentComToChildComInChild);
 		const Vec3 gravityInLink = rotate(child.poseWorld.q.conjugate(), gravity);
-		bias[childLink].biasForce = spatialZeroAccelerationForceAtComFrame(
-		    child.properties.mass, gravityInLink, child.twistLocal, child.properties.inertiaBody);
+		data[childLink].biasForce = spatialZeroAccelerationForceAtComFrame(
+			child.properties.mass, gravityInLink, child.twistLocal, child.properties.inertiaBody);
 	}
+	return data;
+}
 
-	// Backward bias pass: compute u and propagate each reduced force into the parent.
+inline void propagateForwardDynamicsBias(const Articulation& articulation,
+	const ABAScratch& scratch,
+	std::vector<ForwardDynamicsLinkData>& data) {
+	// treeFwdDynamics backward Zhat_i_A pass, shared with serial by h = i - 1.
 	for (int jointId = articulation.jointCount() - 1; jointId >= 0; --jointId) {
 		const Joint& joint = articulation.links[jointId].joint;
 		const int childLink = joint.childLink;
 		const LinkABAScratch& linkScratch = scratch.links[childLink];
+		// forceWithCoriolis is Zhat_i_A + Ihat_i_A * chat_i.
 		const SpatialVec forceWithCoriolis =
-		    bias[childLink].biasForce + linkScratch.articulatedInertia * bias[childLink].coriolis;
+			data[childLink].biasForce + linkScratch.articulatedInertia * data[childLink].coriolis;
 
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof]) {
 				continue;
 			}
-			bias[childLink].jointForce(localDof) = joint.tau[localDof]
-			    - spatialDotProduct(
-			        spatialTranspose(joint.motionSubspace(localDof)), forceWithCoriolis);
+			data[childLink].jointForce(localDof) = joint.tau[localDof]
+				- spatialDotProduct(
+					spatialTranspose(joint.motionSubspace(localDof)), forceWithCoriolis);
 		}
 
 		if (joint.parentLink < 0) {
 			continue;
 		}
+		// propagatedForce is the bracketed Zhat_i_A update term.
 		const SpatialVec propagatedForce = forceWithCoriolis
-		    + projectedJointForce(linkScratch, bias[childLink].jointForce, joint.dofCount());
+			+ jointSpaceVectorToProjectedForce(
+				linkScratch, data[childLink].jointForce, joint.dofCount());
 		const SpatialMat childToParentForce = getInverseSpatialTransformationMat(
-		    joint.rotationParentToChild, joint.parentComToChildComInChild);
-		bias[joint.parentLink].biasForce += childToParentForce * propagatedForce;
+			joint.rotationParentToChild, joint.parentComToChildComInChild);
+		data[joint.parentLink].biasForce += childToParentForce * propagatedForce;
 	}
+}
 
+inline Eigen::VectorXf recoverForwardDynamicsAccelerations(Articulation& articulation,
+	const ABAScratch& scratch,
+	const std::vector<ForwardDynamicsLinkData>& data) {
 	Eigen::VectorXf accelerations = Eigen::VectorXf::Zero(articulation.dofCount());
 	std::vector<SpatialVec> linkAccelerations(articulation.linkCount(), SpatialVec::Zero());
-	// Forward acceleration pass: recover qdd and each link's spatial acceleration.
+	// treeFwdDynamics forward pass: compute qdd_i and ahat_i.
 	for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
 		Joint& joint = articulation.links[jointId].joint;
 		const int childLink = joint.childLink;
 		const LinkABAScratch& linkScratch = scratch.links[childLink];
+		// parentAccelerationInChild is _i X_h * ahat_h.
 		SpatialVec parentAccelerationInChild = SpatialVec::Zero();
 		if (joint.parentLink >= 0) {
 			parentAccelerationInChild =
-			    linkScratch.parentToChildMotion * linkAccelerations[joint.parentLink];
+				linkScratch.parentToChildMotion * linkAccelerations[joint.parentLink];
 		}
 
 		const SpatialVec inertiaAcceleration =
-		    linkScratch.articulatedInertia * parentAccelerationInChild;
-		JointVector rhs = bias[childLink].jointForce;
+			linkScratch.articulatedInertia * parentAccelerationInChild;
+		JointVector rhs = data[childLink].jointForce;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (!joint.dofLocked[localDof]) {
 				rhs(localDof) -= spatialDotProduct(
-				    spatialTranspose(joint.motionSubspace(localDof)), inertiaAcceleration);
+					spatialTranspose(joint.motionSubspace(localDof)), inertiaAcceleration);
 			}
 		}
+		// jointAcceleration is qdd_i.
 		const JointVector jointAcceleration =
-		    multiplyJointMatrix(linkScratch.inverseJointInertia, rhs, joint.dofCount());
+			multiplyJointMatrix(linkScratch.inverseJointInertia, rhs, joint.dofCount());
 
 		SpatialVec jointSpatialAcceleration = SpatialVec::Zero();
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
@@ -269,28 +293,43 @@ inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 			accelerations(globalDof) = jointAcceleration(localDof);
 			joint.setAcceleration(localDof, jointAcceleration(localDof));
 			jointSpatialAcceleration +=
-			    joint.motionSubspace(localDof) * jointAcceleration(localDof);
+				joint.motionSubspace(localDof) * jointAcceleration(localDof);
 		}
 		linkAccelerations[childLink] =
-		    parentAccelerationInChild + bias[childLink].coriolis + jointSpatialAcceleration;
+			parentAccelerationInChild + data[childLink].coriolis + jointSpatialAcceleration;
 	}
 	return accelerations;
 }
 
+// Solve qdd = M(q)^-1 (tau - bias) without forming the global mass matrix M.
+inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
+	const Eigen::VectorXf& appliedForces,
+	const Vec3& gravity,
+	const ABAScratch& scratch) {
+	if (appliedForces.size() != articulation.dofCount()) {
+		throw std::invalid_argument("forwardDynamicsABA force size must match articulation DOFs");
+	}
+
+	std::vector<ForwardDynamicsLinkData> data =
+		initializeForwardDynamicsData(articulation, appliedForces, gravity, scratch);
+	propagateForwardDynamicsBias(articulation, scratch, data);
+	return recoverForwardDynamicsAccelerations(articulation, scratch, data);
+}
+
 // Compute generalized accelerations after first preparing the shared ABA data.
 inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
-    const Eigen::VectorXf& appliedForces,
-    const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION)) {
+	const Eigen::VectorXf& appliedForces,
+	const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION)) {
 	const ABAScratch scratch = prepareABAScratch(articulation);
 	return forwardDynamicsABA(articulation, appliedForces, gravity, scratch);
 }
 
 // Load vector-form revolute state, then compute the corresponding generalized accelerations.
 inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
-    const Eigen::VectorXf& positions,
-    const Eigen::VectorXf& velocities,
-    const Eigen::VectorXf& appliedForces,
-    const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION)) {
+	const Eigen::VectorXf& positions,
+	const Eigen::VectorXf& velocities,
+	const Eigen::VectorXf& appliedForces,
+	const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION)) {
 	// Spherical position is stored as qQuat, so only revolute positions come from this vector.
 	for (Link& link : articulation.links) {
 		Joint& joint = link.joint;
@@ -305,43 +344,48 @@ inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 	return forwardDynamicsABA(articulation, appliedForces, gravity);
 }
 
+// Impulse propagation and response.
 inline std::vector<SpatialVec> propagateImpulseInward(const Articulation& articulation,
-    int linkId,
-    const SpatialVec& impulseInLink,
-    const ABAScratch& scratch) {
+	int linkId,
+	const SpatialVec& impulseInLink,
+	const ABAScratch& scratch) {
 	std::vector<SpatialVec> articulatedImpulse(articulation.linkCount(), SpatialVec::Zero());
+	// propagateImpulse/impulseResponse: Yhat_k_A = -p_coll.
 	articulatedImpulse[linkId] = -impulseInLink;
 	for (int current = linkId; articulation.links[current].joint.parentLink >= 0;
-	    current = articulation.links[current].joint.parentLink) {
+		current = articulation.links[current].joint.parentLink) {
 		const Joint& joint = articulation.links[current].joint;
+		// projectedImpulse is the bracketed Yhat_i_A reduction term.
 		const SpatialVec projectedImpulse =
-		    scratch.links[current].jointProjection * articulatedImpulse[current];
+			scratch.links[current].jointProjection * articulatedImpulse[current];
 		const SpatialMat childToParentForce = getInverseSpatialTransformationMat(
-		    joint.rotationParentToChild, joint.parentComToChildComInChild);
+			joint.rotationParentToChild, joint.parentComToChildComInChild);
 		articulatedImpulse[joint.parentLink] = childToParentForce * projectedImpulse;
 	}
 	return articulatedImpulse;
 }
 
 inline SpatialVec recoverImpulseVelocityAtJoint(const Articulation& articulation,
-    int childLink,
-    const SpatialVec& parentDeltaVelocityInChild,
-    const std::vector<SpatialVec>& articulatedImpulse,
-    const ABAScratch& scratch,
-    Eigen::VectorXf& jointDeltaVelocities) {
+	int childLink,
+	const SpatialVec& parentDeltaVelocityInChild,
+	const std::vector<SpatialVec>& articulatedImpulse,
+	const ABAScratch& scratch,
+	Eigen::VectorXf& jointDeltaVelocities) {
 	const Joint& joint = articulation.links[childLink].joint;
 	const LinkABAScratch& linkScratch = scratch.links[childLink];
+	// projectedImpulse is Ihat_i_A * _i X_h * Delta vhat_h + Yhat_i_A.
 	const SpatialVec projectedImpulse =
-	    linkScratch.articulatedInertia * parentDeltaVelocityInChild + articulatedImpulse[childLink];
+		linkScratch.articulatedInertia * parentDeltaVelocityInChild + articulatedImpulse[childLink];
 	JointVector numerator = JointVector::Zero();
 	for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 		if (!joint.dofLocked[localDof]) {
 			numerator(localDof) = -spatialDotProduct(
-			    spatialTranspose(joint.motionSubspace(localDof)), projectedImpulse);
+				spatialTranspose(joint.motionSubspace(localDof)), projectedImpulse);
 		}
 	}
+	// jointDeltaVelocity is Delta qdot_i.
 	const JointVector jointDeltaVelocity =
-	    multiplyJointMatrix(linkScratch.inverseJointInertia, numerator, joint.dofCount());
+		multiplyJointMatrix(linkScratch.inverseJointInertia, numerator, joint.dofCount());
 
 	SpatialVec jointSpatialDeltaVelocity = SpatialVec::Zero();
 	for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
@@ -351,8 +395,32 @@ inline SpatialVec recoverImpulseVelocityAtJoint(const Articulation& articulation
 	return parentDeltaVelocityInChild + jointSpatialDeltaVelocity;
 }
 
+inline std::vector<int> impulseVelocityRecoveryOrder(
+	const Articulation& articulation, int linkId, ImpulseVelocityRecovery recovery) {
+	std::vector<int> childLinks;
+	if (recovery == ImpulseVelocityRecovery::WholeTree) {
+		// propagateImpulse: visit every child link i in increasing tree order.
+		childLinks.reserve(articulation.jointCount());
+		for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
+			childLinks.push_back(articulation.links[jointId].joint.childLink);
+		}
+		return childLinks;
+	}
+
+	// impulseResponse: visit only the child links on the base-to-k path.
+	for (int current = linkId; current >= 0;
+		current = articulation.links[current].joint.parentLink) {
+		childLinks.push_back(current);
+		if (articulation.links[current].joint.parentLink < 0) {
+			break;
+		}
+	}
+	std::reverse(childLinks.begin(), childLinks.end());
+	return childLinks;
+}
+
 inline void validateImpulsePropagation(
-    const Articulation& articulation, int linkId, const ABAScratch& scratch) {
+	const Articulation& articulation, int linkId, const ABAScratch& scratch) {
 	if (linkId < 0 || linkId >= articulation.linkCount()) {
 		throw std::out_of_range("impulse linkId out of range");
 	}
@@ -361,98 +429,80 @@ inline void validateImpulsePropagation(
 	}
 }
 
-// Recover velocity changes only along the base-to-collision path.
-inline ImpulseResponseResult impulseResponseLocal(const Articulation& articulation,
-    int linkId,
-    const SpatialVec& impulseInLink,
-    const ABAScratch& scratch) {
+inline ImpulseResponseResult recoverImpulseVelocitiesLocal(const Articulation& articulation,
+	int linkId,
+	const SpatialVec& impulseInLink,
+	const ABAScratch& scratch,
+	ImpulseVelocityRecovery recovery) {
 	validateImpulsePropagation(articulation, linkId, scratch);
 	const std::vector<SpatialVec> articulatedImpulse =
-	    propagateImpulseInward(articulation, linkId, impulseInLink, scratch);
-
-	std::vector<int> path;
-	for (int current = linkId; current >= 0;
-	    current = articulation.links[current].joint.parentLink) {
-		path.push_back(current);
-		if (articulation.links[current].joint.parentLink < 0) {
-			break;
-		}
-	}
-	std::reverse(path.begin(), path.end());
+		propagateImpulseInward(articulation, linkId, impulseInLink, scratch);
+	const std::vector<int> childLinks =
+		impulseVelocityRecoveryOrder(articulation, linkId, recovery);
 
 	ImpulseResponseResult result;
 	result.linkDeltaVelocities.assign(articulation.linkCount(), SpatialVec::Zero());
 	result.jointDeltaVelocity = Eigen::VectorXf::Zero(articulation.dofCount());
-	for (int childLink : path) {
+	for (int childLink : childLinks) {
 		const Joint& joint = articulation.links[childLink].joint;
+		// parentDeltaVelocityInChild is _i X_h * Delta vhat_h.
 		SpatialVec parentDeltaVelocityInChild = SpatialVec::Zero();
 		if (joint.parentLink >= 0) {
 			parentDeltaVelocityInChild = scratch.links[childLink].parentToChildMotion
-			    * result.linkDeltaVelocities[joint.parentLink];
+				* result.linkDeltaVelocities[joint.parentLink];
 		}
 		result.linkDeltaVelocities[childLink] = recoverImpulseVelocityAtJoint(articulation,
-		    childLink,
-		    parentDeltaVelocityInChild,
-		    articulatedImpulse,
-		    scratch,
-		    result.jointDeltaVelocity);
+			childLink,
+			parentDeltaVelocityInChild,
+			articulatedImpulse,
+			scratch,
+			result.jointDeltaVelocity);
 	}
 	result.linkDeltaVelocity = result.linkDeltaVelocities[linkId];
 	return result;
+}
+
+// Recover velocity changes only along the base-to-collision path.
+inline ImpulseResponseResult impulseResponseLocal(const Articulation& articulation,
+	int linkId,
+	const SpatialVec& impulseInLink,
+	const ABAScratch& scratch) {
+	return recoverImpulseVelocitiesLocal(
+		articulation, linkId, impulseInLink, scratch, ImpulseVelocityRecovery::PathToImpulseLink);
 }
 
 // Recover velocity changes throughout the tree.
 inline ImpulseResponseResult propagateImpulseLocal(const Articulation& articulation,
-    int linkId,
-    const SpatialVec& impulseInLink,
-    const ABAScratch& scratch) {
-	validateImpulsePropagation(articulation, linkId, scratch);
-	const std::vector<SpatialVec> articulatedImpulse =
-	    propagateImpulseInward(articulation, linkId, impulseInLink, scratch);
-
-	ImpulseResponseResult result;
-	result.linkDeltaVelocities.assign(articulation.linkCount(), SpatialVec::Zero());
-	result.jointDeltaVelocity = Eigen::VectorXf::Zero(articulation.dofCount());
-	for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
-		const Joint& joint = articulation.links[jointId].joint;
-		const int childLink = joint.childLink;
-		SpatialVec parentDeltaVelocityInChild = SpatialVec::Zero();
-		if (joint.parentLink >= 0) {
-			parentDeltaVelocityInChild = scratch.links[childLink].parentToChildMotion
-			    * result.linkDeltaVelocities[joint.parentLink];
-		}
-		result.linkDeltaVelocities[childLink] = recoverImpulseVelocityAtJoint(articulation,
-		    childLink,
-		    parentDeltaVelocityInChild,
-		    articulatedImpulse,
-		    scratch,
-		    result.jointDeltaVelocity);
-	}
-	result.linkDeltaVelocity = result.linkDeltaVelocities[linkId];
-	return result;
+	int linkId,
+	const SpatialVec& impulseInLink,
+	const ABAScratch& scratch) {
+	return recoverImpulseVelocitiesLocal(
+		articulation, linkId, impulseInLink, scratch, ImpulseVelocityRecovery::WholeTree);
 }
 
 inline ImpulseResponseResult articulationImpulseResponseLocal(const Articulation& articulation,
-    int linkId,
-    const SpatialVec& impulseInLink,
-    const ABAScratch& scratch) {
+	int linkId,
+	const SpatialVec& impulseInLink,
+	const ABAScratch& scratch) {
+	// Switch between pseudocode algorithms by recovery order.
+	// Serial chains use impulseResponse path recovery; trees use propagateImpulse.
 	return articulation.isSerialChain()
-	    ? impulseResponseLocal(articulation, linkId, impulseInLink, scratch)
-	    : propagateImpulseLocal(articulation, linkId, impulseInLink, scratch);
+		? impulseResponseLocal(articulation, linkId, impulseInLink, scratch)
+		: propagateImpulseLocal(articulation, linkId, impulseInLink, scratch);
 }
 
 // Apply an impulse using ABA data that the caller has already prepared.
 inline void applyImpulseToJointVelocities(Articulation& articulation,
-    int linkId,
-    const SpatialVec& impulseInLink,
-    const ABAScratch& scratch) {
+	int linkId,
+	const SpatialVec& impulseInLink,
+	const ABAScratch& scratch) {
 	const ImpulseResponseResult response =
-	    articulationImpulseResponseLocal(articulation, linkId, impulseInLink, scratch);
+		articulationImpulseResponseLocal(articulation, linkId, impulseInLink, scratch);
 	for (Link& link : articulation.links) {
 		Joint& joint = link.joint;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			joint.setVelocity(localDof,
-			    joint.qd[localDof] + response.jointDeltaVelocity(joint.dofOffset + localDof));
+				joint.qd[localDof] + response.jointDeltaVelocity(joint.dofOffset + localDof));
 		}
 	}
 	articulation.updateKinematics();
@@ -460,21 +510,21 @@ inline void applyImpulseToJointVelocities(Articulation& articulation,
 
 // Prepare the shared ABA data, then apply the impulse to the joint velocities.
 inline void applyImpulseToJointVelocities(
-    Articulation& articulation, int linkId, const SpatialVec& impulseInLink) {
+	Articulation& articulation, int linkId, const SpatialVec& impulseInLink) {
 	const ABAScratch scratch = prepareABAScratch(articulation);
 	applyImpulseToJointVelocities(articulation, linkId, impulseInLink, scratch);
 }
 
 // Build K, which maps a point impulse to the resulting point velocity change.
 inline Mat3 computeArticulationPointEffectiveInverseMass(Articulation& articulation,
-    int linkId,
-    const Mat3& pointToLinkRotation,
-    const Vec3& pointToLinkOriginInLink) {
+	int linkId,
+	const Mat3& pointToLinkRotation,
+	const Vec3& pointToLinkOriginInLink) {
 	const ABAScratch scratch = prepareABAScratch(articulation);
 	const SpatialMat pointToLink =
-	    getSpatialTransformationMat(pointToLinkRotation, pointToLinkOriginInLink);
+		getSpatialTransformationMat(pointToLinkRotation, pointToLinkOriginInLink);
 	const SpatialMat linkToPoint =
-	    getInverseSpatialTransformationMat(pointToLinkRotation, pointToLinkOriginInLink);
+		getInverseSpatialTransformationMat(pointToLinkRotation, pointToLinkOriginInLink);
 
 	// Probe the point frame with unit impulses; each response becomes one column of K.
 	Mat3 responseMatrix = Mat3::Zero();
@@ -483,33 +533,34 @@ inline Mat3 computeArticulationPointEffectiveInverseMass(Articulation& articulat
 		pointImpulse(column) = 1.0f;
 		const SpatialVec impulseInLink = pointToLink * makeSpatialForce(pointImpulse, Vec3::Zero());
 		const ImpulseResponseResult response =
-		    articulationImpulseResponseLocal(articulation, linkId, impulseInLink, scratch);
+			articulationImpulseResponseLocal(articulation, linkId, impulseInLink, scratch);
 		responseMatrix.col(column) = spatialMotionLinear(linkToPoint * response.linkDeltaVelocity);
 	}
 	return responseMatrix;
 }
 
-// Compute and cache each link's local delta velocity for the six unit spatial impulses.
-inline void computeTestImpulseResponses(
-    Articulation& articulation, std::vector<TestImpulseResponse>& responses) {
+// Cached impulse response helpers.
+// Compute and cache each link's local delta velocity for the six unit spatial test impulses.
+inline void computeImpulseResponseBasis(
+	Articulation& articulation, std::vector<LinkImpulseResponseBasis>& responses) {
 	const ABAScratch scratch = prepareABAScratch(articulation);
-	responses.assign(articulation.linkCount(), TestImpulseResponse{});
+	responses.assign(articulation.linkCount(), LinkImpulseResponseBasis{});
 	// Cache the six local spatial basis responses for each link.
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		for (int axis = 0; axis < 6; ++axis) {
 			SpatialVec impulse = SpatialVec::Zero();
 			impulse(axis) = 1.0f;
 			responses[linkId].linkResponses[axis] =
-			    articulationImpulseResponseLocal(articulation, linkId, impulse, scratch)
-			        .linkDeltaVelocity;
+				articulationImpulseResponseLocal(articulation, linkId, impulse, scratch)
+					.linkDeltaVelocity;
 		}
 	}
 }
 
 // Compute a link's local delta velocity from its cached basis-impulse responses.
 inline SpatialVec cachedImpulseResponseLocal(int linkId,
-    const SpatialVec& impulseInLink,
-    const std::vector<TestImpulseResponse>& responses) {
+	const SpatialVec& impulseInLink,
+	const std::vector<LinkImpulseResponseBasis>& responses) {
 	if (linkId < 0 || linkId >= static_cast<int>(responses.size())) {
 		throw std::out_of_range("cachedImpulseResponseLocal linkId out of range");
 	}
@@ -518,10 +569,10 @@ inline SpatialVec cachedImpulseResponseLocal(int linkId,
 
 // Compute the scalar normal inverse-mass response n^T K n at a world-space point.
 inline float computeCachedNormalResponse(const Articulation& articulation,
-    int linkId,
-    const Vec3& pointWorld,
-    const Vec3& normalWorld,
-    const std::vector<TestImpulseResponse>& responses) {
+	int linkId,
+	const Vec3& pointWorld,
+	const Vec3& normalWorld,
+	const std::vector<LinkImpulseResponseBasis>& responses) {
 	const Vec3 normal = normalizedOrZero(normalWorld);
 	if (normal.squaredNorm() == 0.0f) {
 		return 0.0f;
@@ -530,30 +581,34 @@ inline float computeCachedNormalResponse(const Articulation& articulation,
 	const Mat3 worldToLinkRotation = quatToMat3(linkPose.q.conjugate());
 	const Vec3 worldOriginToLinkOriginInLink = worldToLinkRotation * (linkPose.p - pointWorld);
 	const SpatialMat worldToLink =
-	    getSpatialTransformationMat(worldToLinkRotation, worldOriginToLinkOriginInLink);
+		getSpatialTransformationMat(worldToLinkRotation, worldOriginToLinkOriginInLink);
 	const SpatialVec impulseInLink = worldToLink * makeSpatialForce(normal, Vec3::Zero());
 	const SpatialVec deltaVelocity = cachedImpulseResponseLocal(linkId, impulseInLink, responses);
 	return (spatialTranspose(impulseInLink) * deltaVelocity)(0, 0);
 }
 
-// Compute each link's local twist from qd using v = Xup * v_parent + S * qd.
+// Velocity-vector helper.
+// Compute each link's local twist from qdot_i using compSerialLinkVelocities
+// and compTreeLinkVelocities in one tree traversal. Serial uses h = i - 1;
+// tree uses h = joint.parentLink. twists[i] stores omega_i and v_i.
 inline std::vector<SpatialVec> linkTwistsFromJointVelocityVector(
-    const Articulation& articulation, const Eigen::VectorXf& jointVelocities) {
+	const Articulation& articulation, const Eigen::VectorXf& jointVelocities) {
 	std::vector<SpatialVec> twists(articulation.linkCount(), SpatialVec::Zero());
-	// Forward kinematic pass: accumulate parent and joint twists in each child frame.
 	for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
 		const Joint& joint = articulation.links[jointId].joint;
 		const int childLink = joint.childLink;
+		// parentTwistInChild is _i X_h applied to omega_h and v_h.
 		SpatialVec parentTwistInChild = SpatialVec::Zero();
 		if (joint.parentLink >= 0) {
 			const SpatialMat parentToChildMotion = getSpatialTransformationMat(
-			    joint.rotationParentToChild, joint.parentComToChildComInChild);
+				joint.rotationParentToChild, joint.parentComToChildComInChild);
 			parentTwistInChild = parentToChildMotion * twists[joint.parentLink];
 		}
+		// jointTwist is qdot_i * s_i.
 		SpatialVec jointTwist = SpatialVec::Zero();
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			jointTwist +=
-			    joint.motionSubspace(localDof) * jointVelocities(joint.dofOffset + localDof);
+				joint.motionSubspace(localDof) * jointVelocities(joint.dofOffset + localDof);
 		}
 		twists[childLink] = parentTwistInChild + jointTwist;
 	}

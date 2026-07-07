@@ -33,23 +33,23 @@ inline JointVector jointPositionComponents(const Articulation& articulation, int
 }
 
 inline JointLimitState prepareJointLimits(
-    const Articulation& articulation, const ABAScratch& scratch) {
+	const Articulation& articulation, const ABAScratch& scratch) {
 	JointLimitState state;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		const JointVector position = jointPositionComponents(articulation, linkId);
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof] || !joint.limitsEnabled[localDof]
-			    || joint.limitLower[localDof] > joint.limitUpper[localDof]) {
+				|| joint.limitLower[localDof] > joint.limitUpper[localDof]) {
 				continue;
 			}
 
 			const Vec3 axisInChild =
-			    normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
+				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
 			const JointAxisImpulseResponse axisResponse =
-			    computeJointAxisImpulseResponse(articulation, linkId, localDof, scratch);
+				computeJointAxisImpulseResponse(articulation, linkId, localDof, scratch);
 			if (axisInChild.squaredNorm() == 0.0f
-			    || axisResponse.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
+				|| axisResponse.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;
 			}
 
@@ -70,10 +70,10 @@ inline JointLimitState prepareJointLimits(
 
 // PhysX-style projected solve for the lower and upper unilateral bounds.
 inline float solveJointLimitRow(Articulation& articulation,
-    JointLimitRow& row,
-    float dt,
-    bool velocityIteration,
-    float erp = JOINT_LIMIT_ERP) {
+	JointLimitRow& row,
+	float dt,
+	bool velocityIteration,
+	float erp = JOINT_LIMIT_ERP) {
 	if (dt <= 0.0f) {
 		return 0.0f;
 	}
@@ -99,7 +99,7 @@ inline float solveJointLimitRow(Articulation& articulation,
 		}
 
 		const float candidate =
-		    row.lowImpulse + (targetVelocity - jointVelocity) * row.reciprocalResponse;
+			row.lowImpulse + (targetVelocity - jointVelocity) * row.reciprocalResponse;
 		const float newImpulse = std::max(candidate, 0.0f);
 		deltaImpulse = newImpulse - row.lowImpulse;
 		row.lowImpulse = newImpulse;
@@ -115,7 +115,7 @@ inline float solveJointLimitRow(Articulation& articulation,
 		}
 
 		const float candidate =
-		    row.highImpulse + (targetVelocity - jointVelocity) * row.reciprocalResponse;
+			row.highImpulse + (targetVelocity - jointVelocity) * row.reciprocalResponse;
 		const float newImpulse = std::min(candidate, 0.0f);
 		deltaImpulse = newImpulse - row.highImpulse;
 		row.highImpulse = newImpulse;
@@ -137,10 +137,10 @@ inline float solveJointLimitRow(Articulation& articulation,
 }
 
 inline void solveJointLimitIteration(Articulation& articulation,
-    JointLimitState& state,
-    float dt,
-    bool velocityIteration,
-    float erp = JOINT_LIMIT_ERP) {
+	JointLimitState& state,
+	float dt,
+	bool velocityIteration,
+	float erp = JOINT_LIMIT_ERP) {
 	for (JointLimitRow& row : state.rows) {
 		solveJointLimitRow(articulation, row, dt, velocityIteration, erp);
 	}

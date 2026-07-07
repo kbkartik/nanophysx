@@ -34,7 +34,7 @@ struct ContactPoint {
 	ContactBody bodyA;
 	ContactBody bodyB;
 
-	Vec3 pointWorld = Vec3::Zero();   // Body A witness.
+	Vec3 pointWorld = Vec3::Zero();	  // Body A witness.
 	Vec3 pointBWorld = Vec3::Zero();  // Body B witness.
 	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
 	Vec3 tangent0World = Vec3(1.0f, 0.0f, 0.0f);

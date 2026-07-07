@@ -27,16 +27,16 @@ the code reads as small setup steps followed by the operation they enable.
 // Convert tangent-axis friction lambdas into one world-space impulse vector.
 inline Vec3 frictionImpulseWorld(const ContactPoint& contact) {
 	return contact.tangent0World * contact.frictionLambda0
-	    + contact.tangent1World * contact.frictionLambda1;
+		+ contact.tangent1World * contact.frictionLambda1;
 }
 
 // Project a world-space friction impulse onto the contact tangents and clamp it.
 inline void setFrictionLambdasFromWorldImpulse(
-    ContactPoint& contact, const Vec3& impulseWorld, float staticLimit, float dynamicLimit) {
+	ContactPoint& contact, const Vec3& impulseWorld, float staticLimit, float dynamicLimit) {
 	contact.frictionLambda0 =
-	    clampFrictionImpulse(dot(impulseWorld, contact.tangent0World), staticLimit, dynamicLimit);
+		clampFrictionImpulse(dot(impulseWorld, contact.tangent0World), staticLimit, dynamicLimit);
 	contact.frictionLambda1 =
-	    clampFrictionImpulse(dot(impulseWorld, contact.tangent1World), staticLimit, dynamicLimit);
+		clampFrictionImpulse(dot(impulseWorld, contact.tangent1World), staticLimit, dynamicLimit);
 }
 
 // Anchor space conversion
@@ -65,7 +65,7 @@ inline bool sameContactBody(const ContactBody& a, const ContactBody& b) {
 // Manifolds are ordered by bodyA/bodyB; this does not try the swapped pair.
 inline bool sameContactPair(const ContactManifold& manifold, const ContactPoint& contact) {
 	return sameContactBody(manifold.bodyA, contact.bodyA)
-	    && sameContactBody(manifold.bodyB, contact.bodyB);
+		&& sameContactBody(manifold.bodyB, contact.bodyB);
 }
 
 // Store anchors in body-local space so they survive ordinary body motion.
@@ -178,9 +178,9 @@ inline CachedFrictionAnchor makeCachedFrictionAnchor(const ContactPoint& contact
 
 // Keep an anchor only while its two local points still project to one contact patch.
 inline bool refreshCachedFrictionAnchor(const ContactManifold& manifold,
-    const CachedFrictionPatch& patch,
-    CachedFrictionAnchor& anchor,
-    float breakingThreshold) {
+	const CachedFrictionPatch& patch,
+	CachedFrictionAnchor& anchor,
+	float breakingThreshold) {
 	const Vec3 pointAWorld = bodyWorldPoint(manifold.bodyA, anchor.localPointA);
 	const Vec3 pointBWorld = bodyWorldPoint(manifold.bodyB, anchor.localPointB);
 	const Vec3 normalWorld = normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
@@ -205,7 +205,7 @@ inline bool refreshCachedFrictionAnchor(const ContactManifold& manifold,
 
 // Reproject a cached point and reject it when separation or tangential drift is too large.
 inline bool refreshCachedContactPoint(
-    const ContactManifold& manifold, CachedContactPoint& point, float breakingThreshold) {
+	const ContactManifold& manifold, CachedContactPoint& point, float breakingThreshold) {
 	// Reproject cached local anchors into world space and reject points that
 	// separated or drifted too far tangentially.
 	const Vec3 pointAWorld = bodyWorldPoint(manifold.bodyA, point.localPointA);
@@ -233,10 +233,10 @@ inline bool refreshCachedContactPoint(
 
 // Collision detection may miss a persistent point, so recovered points become solver rows.
 inline ContactPoint makeContactPointFromCached(const ContactManifold& manifold,
-    const CachedContactPoint& point,
-    int manifoldIndex,
-    int pointIndex,
-    float warmStartFactor) {
+	const CachedContactPoint& point,
+	int manifoldIndex,
+	int pointIndex,
+	float warmStartFactor) {
 	ContactPoint contact;
 	contact.bodyA = manifold.bodyA;
 	contact.bodyB = manifold.bodyB;
@@ -319,7 +319,7 @@ struct ContactManifoldCache {
 			}
 
 			const Vec3 cachedNormalWorld =
-			    normalizedOrZero(bodyWorldVector(manifold.bodyB, point.normalLocalB));
+				normalizedOrZero(bodyWorldVector(manifold.bodyB, point.normalLocalB));
 			if (dot(normalWorld, cachedNormalWorld) < minNormalDot) {
 				continue;
 			}
@@ -417,10 +417,10 @@ struct ContactManifoldCache {
 		// Add cached points that collision detection did not emit this frame but
 		// that are still close enough to help manifold stability.
 		for (int manifoldIndex = 0; manifoldIndex < static_cast<int>(manifolds.size());
-		    ++manifoldIndex) {
+			++manifoldIndex) {
 			ContactManifold& manifold = manifolds[manifoldIndex];
 			for (int pointIndex = 0; pointIndex < static_cast<int>(manifold.points.size());
-			    ++pointIndex) {
+				++pointIndex) {
 				CachedContactPoint& point = manifold.points[pointIndex];
 				// Generated contacts were processed first. If one already claimed
 				// this cached point, it is already represented in the solver input.
@@ -439,7 +439,7 @@ struct ContactManifoldCache {
 				// point back into a row so a missed-but-still-overlapping manifold point
 				// still receives a normal solve and warm-started impulse.
 				contacts.push_back(makeContactPointFromCached(
-				    manifold, point, manifoldIndex, pointIndex, warmStartFactor));
+					manifold, point, manifoldIndex, pointIndex, warmStartFactor));
 			}
 		}
 	}
@@ -448,10 +448,10 @@ struct ContactManifoldCache {
 
 	// Friction patches only share contacts with effectively identical material coefficients.
 	bool sameFrictionCoefficients(
-	    float aStatic, float aDynamic, float bStatic, float bDynamic) const {
+		float aStatic, float aDynamic, float bStatic, float bDynamic) const {
 		constexpr float frictionEps = FRICTION_PATCH_POSITION_EPSILON;
 		return std::abs(aStatic - bStatic) <= frictionEps
-		    && std::abs(aDynamic - bDynamic) <= frictionEps;
+			&& std::abs(aDynamic - bDynamic) <= frictionEps;
 	}
 
 	// Broken anchors are dropped in place so later patch rebuilds start from valid memory.
@@ -483,14 +483,14 @@ struct ContactManifoldCache {
 	int findFrictionPatch(const ContactManifold& manifold, const ContactPoint& contact) const {
 		const Vec3 normalWorld = normalizedOrZero(contact.normalWorld);
 		for (int patchIndex = 0; patchIndex < static_cast<int>(manifold.frictionPatches.size());
-		    ++patchIndex) {
+			++patchIndex) {
 			const CachedFrictionPatch& patch = manifold.frictionPatches[patchIndex];
 			const Vec3 patchNormalWorld =
-			    normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
+				normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
 			const bool normalMatches =
-			    dot(normalWorld, patchNormalWorld) >= minFrictionPatchNormalDot;
+				dot(normalWorld, patchNormalWorld) >= minFrictionPatchNormalDot;
 			const bool frictionMatches = sameFrictionCoefficients(
-			    patch.muStatic, patch.muDynamic, contact.muStatic, contact.muDynamic);
+				patch.muStatic, patch.muDynamic, contact.muStatic, contact.muDynamic);
 			if (normalMatches && frictionMatches) {
 				return patchIndex;
 			}
@@ -513,7 +513,7 @@ struct ContactManifoldCache {
 
 	// Patch friction uses one representative normal for all anchors in the patch.
 	Vec3 averagePatchNormal(
-	    const std::vector<int>& contactIndices, const std::vector<ContactPoint>& contacts) const {
+		const std::vector<int>& contactIndices, const std::vector<ContactPoint>& contacts) const {
 		Vec3 normalSum = Vec3::Zero();
 		for (int contactIndex : contactIndices) {
 			normalSum += normalizedOrZero(contacts[contactIndex].normalWorld);
@@ -528,7 +528,7 @@ struct ContactManifoldCache {
 
 	// The deepest point is usually the most stable representative anchor.
 	int chooseDeepestContact(
-	    const std::vector<int>& contactIndices, const std::vector<ContactPoint>& contacts) const {
+		const std::vector<int>& contactIndices, const std::vector<ContactPoint>& contacts) const {
 		int deepestContactIndex = contactIndices.front();
 		float deepestPenetration = contacts[deepestContactIndex].penetration;
 		for (int contactIndex : contactIndices) {
@@ -541,20 +541,20 @@ struct ContactManifoldCache {
 	}
 
 	int chooseFarthestContactFromAnchors(const CachedFrictionPatch& patch,
-	    const std::vector<int>& contactIndices,
-	    const std::vector<ContactPoint>& contacts,
-	    const Vec3& patchNormalWorld) const {
+		const std::vector<int>& contactIndices,
+		const std::vector<ContactPoint>& contacts,
+		const Vec3& patchNormalWorld) const {
 		int farthestContactIndex = -1;
 		float farthestDistance2 = matchDistance * matchDistance;
 		for (int contactIndex : contactIndices) {
 			float minimumDistance2 = -1.0f;
 			for (int anchorIndex = 0; anchorIndex < patch.anchorCount; ++anchorIndex) {
-				Vec3 offset = contacts[contactIndex].pointWorld
-				    - patch.anchors[anchorIndex].pointWorld;
+				Vec3 offset =
+					contacts[contactIndex].pointWorld - patch.anchors[anchorIndex].pointWorld;
 				offset -= patchNormalWorld * dot(offset, patchNormalWorld);
 				const float distance2 = offset.squaredNorm();
 				minimumDistance2 =
-				    minimumDistance2 < 0.0f ? distance2 : std::min(minimumDistance2, distance2);
+					minimumDistance2 < 0.0f ? distance2 : std::min(minimumDistance2, distance2);
 			}
 			if (minimumDistance2 > farthestDistance2) {
 				farthestDistance2 = minimumDistance2;
@@ -566,8 +566,8 @@ struct ContactManifoldCache {
 
 	// Keep valid anchors and add only missing well-spaced anchors.
 	void updateFrictionPatchAnchors(CachedFrictionPatch& patch,
-	    const std::vector<int>& contactIndices,
-	    std::vector<ContactPoint>& contacts) const {
+		const std::vector<int>& contactIndices,
+		std::vector<ContactPoint>& contacts) const {
 		patch.contactCount = static_cast<int>(contactIndices.size());
 		if (contactIndices.empty()) {
 			return;
@@ -575,7 +575,7 @@ struct ContactManifoldCache {
 
 		const Vec3 patchNormalWorld = averagePatchNormal(contactIndices, contacts);
 		patch.normalLocalB = normalizedOrZero(
-		    bodyLocalVector(contacts[contactIndices.front()].bodyB, patchNormalWorld));
+			bodyLocalVector(contacts[contactIndices.front()].bodyB, patchNormalWorld));
 
 		if (patch.anchorCount == 0) {
 			const int contactIndex = chooseDeepestContact(contactIndices, contacts);
@@ -586,8 +586,8 @@ struct ContactManifoldCache {
 		}
 
 		if (patch.anchorCount < 2) {
-			const int contactIndex = chooseFarthestContactFromAnchors(
-			    patch, contactIndices, contacts, patchNormalWorld);
+			const int contactIndex =
+				chooseFarthestContactFromAnchors(patch, contactIndices, contacts, patchNormalWorld);
 			if (contactIndex >= 0) {
 				CachedFrictionAnchor anchor = makeCachedFrictionAnchor(contacts[contactIndex]);
 				anchor.cachedFrictionImpulseWorld = Vec3::Zero();
@@ -598,7 +598,7 @@ struct ContactManifoldCache {
 
 		for (int contactIndex : contactIndices) {
 			contacts[contactIndex].cacheFrictionAnchorIndex =
-			    nearestFrictionAnchorIndex(patch, contacts[contactIndex].pointWorld);
+				nearestFrictionAnchorIndex(patch, contacts[contactIndex].pointWorld);
 		}
 	}
 
@@ -612,7 +612,7 @@ struct ContactManifoldCache {
 		float bestDistance2 = (patch.anchors[0].pointWorld - pointWorld).squaredNorm();
 		for (int anchorIndex = 1; anchorIndex < patch.anchorCount; ++anchorIndex) {
 			const float distance2 =
-			    (patch.anchors[anchorIndex].pointWorld - pointWorld).squaredNorm();
+				(patch.anchors[anchorIndex].pointWorld - pointWorld).squaredNorm();
 			if (distance2 < bestDistance2) {
 				bestDistance2 = distance2;
 				bestAnchorIndex = anchorIndex;
@@ -625,7 +625,7 @@ struct ContactManifoldCache {
 	// Patches with deeper contacts are solved first, matching PhysX's PCM patch
 	// prioritization rule in a compact form.
 	float maxPatchPenetration(
-	    const std::vector<int>& contactIndices, const std::vector<ContactPoint>& contacts) const {
+		const std::vector<int>& contactIndices, const std::vector<ContactPoint>& contacts) const {
 		if (contactIndices.empty()) {
 			return -1.0e30f;
 		}
@@ -639,8 +639,8 @@ struct ContactManifoldCache {
 
 	// Reorder friction patches and their assigned contact lists by max penetration.
 	void prioritizeFrictionPatches(ContactManifold& manifold,
-	    std::vector<std::vector<int>>& patchContactIndices,
-	    std::vector<ContactPoint>& contacts) const {
+		std::vector<std::vector<int>>& patchContactIndices,
+		std::vector<ContactPoint>& contacts) const {
 		const int patchCount = static_cast<int>(manifold.frictionPatches.size());
 		if (patchCount <= 1) {
 			return;
@@ -653,7 +653,7 @@ struct ContactManifoldCache {
 
 		std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
 			return maxPatchPenetration(patchContactIndices[a], contacts)
-			    > maxPatchPenetration(patchContactIndices[b], contacts);
+				> maxPatchPenetration(patchContactIndices[b], contacts);
 		});
 
 		std::vector<CachedFrictionPatch> sortedPatches;
@@ -681,20 +681,20 @@ struct ContactManifoldCache {
 	// manifold, contacts belonging to deeper patches are placed earlier.
 	void prioritizeContactRowsByPatch(std::vector<ContactPoint>& contacts) const {
 		std::stable_sort(
-		    contacts.begin(), contacts.end(), [](const ContactPoint& a, const ContactPoint& b) {
-			    const bool aHasPatch = a.cacheManifoldIndex >= 0 && a.cacheFrictionPatchIndex >= 0;
-			    const bool bHasPatch = b.cacheManifoldIndex >= 0 && b.cacheFrictionPatchIndex >= 0;
-			    if (aHasPatch != bHasPatch) {
-				    return aHasPatch;
-			    }
-			    if (!aHasPatch) {
-				    return false;
-			    }
-			    if (a.cacheManifoldIndex != b.cacheManifoldIndex) {
-				    return a.cacheManifoldIndex < b.cacheManifoldIndex;
-			    }
-			    return a.cacheFrictionPatchIndex < b.cacheFrictionPatchIndex;
-		    });
+			contacts.begin(), contacts.end(), [](const ContactPoint& a, const ContactPoint& b) {
+				const bool aHasPatch = a.cacheManifoldIndex >= 0 && a.cacheFrictionPatchIndex >= 0;
+				const bool bHasPatch = b.cacheManifoldIndex >= 0 && b.cacheFrictionPatchIndex >= 0;
+				if (aHasPatch != bHasPatch) {
+					return aHasPatch;
+				}
+				if (!aHasPatch) {
+					return false;
+				}
+				if (a.cacheManifoldIndex != b.cacheManifoldIndex) {
+					return a.cacheManifoldIndex < b.cacheManifoldIndex;
+				}
+				return a.cacheFrictionPatchIndex < b.cacheFrictionPatchIndex;
+			});
 	}
 
 	// Assign contacts to compatible patches, then rebuild each patch's representative anchors.
@@ -704,12 +704,12 @@ struct ContactManifoldCache {
 		}
 
 		for (int manifoldIndex = 0; manifoldIndex < static_cast<int>(manifolds.size());
-		    ++manifoldIndex) {
+			++manifoldIndex) {
 			ContactManifold& manifold = manifolds[manifoldIndex];
 			std::vector<std::vector<int>> patchContactIndices(manifold.frictionPatches.size());
 
 			for (int contactIndex = 0; contactIndex < static_cast<int>(contacts.size());
-			    ++contactIndex) {
+				++contactIndex) {
 				ContactPoint& contact = contacts[contactIndex];
 				if (contact.cacheManifoldIndex != manifoldIndex) {
 					continue;
@@ -731,7 +731,7 @@ struct ContactManifoldCache {
 			prioritizeFrictionPatches(manifold, patchContactIndices, contacts);
 
 			for (int patchIndex = 0; patchIndex < static_cast<int>(manifold.frictionPatches.size());
-			    ++patchIndex) {
+				++patchIndex) {
 				CachedFrictionPatch& patch = manifold.frictionPatches[patchIndex];
 				if (patch.matchedThisFrame) {
 					patch.lifetime += 1;
@@ -745,7 +745,7 @@ struct ContactManifoldCache {
 
 	// Keep the deepest contact, then maximize tangent-plane spread.
 	std::vector<int> chooseReducedContactIndices(
-	    const std::vector<ContactPoint>& contacts, const std::vector<int>& candidateIndices) const {
+		const std::vector<ContactPoint>& contacts, const std::vector<int>& candidateIndices) const {
 		const int targetCount = std::min(maxPointsPerManifold, MAX_POINTS_PER_CONTACT_MANIFOLD);
 		if (static_cast<int>(candidateIndices.size()) <= targetCount) {
 			return candidateIndices;
@@ -821,7 +821,7 @@ struct ContactManifoldCache {
 			float minimumDistance2 = tangentOffset(candidateIndex, selected.front()).squaredNorm();
 			for (int selectedIndex : selected) {
 				minimumDistance2 = std::min(
-				    minimumDistance2, tangentOffset(candidateIndex, selectedIndex).squaredNorm());
+					minimumDistance2, tangentOffset(candidateIndex, selectedIndex).squaredNorm());
 			}
 			if (minimumDistance2 > largestMinimumDistance2) {
 				largestMinimumDistance2 = minimumDistance2;
@@ -845,17 +845,17 @@ struct ContactManifoldCache {
 
 			std::vector<int> candidateIndices;
 			for (int contactIndex = firstIndex; contactIndex < static_cast<int>(contacts.size());
-			    ++contactIndex) {
+				++contactIndex) {
 				if (!grouped[contactIndex]
-				    && sameContactBody(contacts[firstIndex].bodyA, contacts[contactIndex].bodyA)
-				    && sameContactBody(contacts[firstIndex].bodyB, contacts[contactIndex].bodyB)) {
+					&& sameContactBody(contacts[firstIndex].bodyA, contacts[contactIndex].bodyA)
+					&& sameContactBody(contacts[firstIndex].bodyB, contacts[contactIndex].bodyB)) {
 					candidateIndices.push_back(contactIndex);
 					grouped[contactIndex] = true;
 				}
 			}
 
 			const std::vector<int> selectedIndices =
-			    chooseReducedContactIndices(contacts, candidateIndices);
+				chooseReducedContactIndices(contacts, candidateIndices);
 			for (int selectedIndex : selectedIndices) {
 				reducedContacts.push_back(contacts[selectedIndex]);
 			}
@@ -898,7 +898,7 @@ struct ContactManifoldCache {
 			contact.frictionLambda0 = 0.0f;
 			contact.frictionLambda1 = 0.0f;
 			contact.normalLambda =
-			    std::clamp(contact.normalLambda, 0.0f, std::max(0.0f, contact.maxNormalImpulse));
+				std::clamp(contact.normalLambda, 0.0f, std::max(0.0f, contact.maxNormalImpulse));
 			if (contact.normalLambda > 0.0f) {
 				applyContactImpulse(contact, contact.normalWorld * contact.normalLambda);
 			}
@@ -909,11 +909,11 @@ struct ContactManifoldCache {
 
 	// Patch friction is limited by the total normal support of contacts in that patch.
 	float frictionPatchNormalLambda(
-	    const std::vector<ContactPoint>& contacts, int manifoldIndex, int patchIndex) const {
+		const std::vector<ContactPoint>& contacts, int manifoldIndex, int patchIndex) const {
 		float normalLambda = 0.0f;
 		for (const ContactPoint& contact : contacts) {
 			if (contact.cacheManifoldIndex == manifoldIndex
-			    && contact.cacheFrictionPatchIndex == patchIndex) {
+				&& contact.cacheFrictionPatchIndex == patchIndex) {
 				normalLambda += contact.normalLambda;
 			}
 		}
@@ -923,18 +923,18 @@ struct ContactManifoldCache {
 	// PhysX-style patch friction splits the patch normal support across two
 	// anchors so adding a second anchor does not double the total friction budget.
 	float frictionAnchorNormalLimit(
-	    float patchNormalLambda, const CachedFrictionPatch& patch) const {
+		float patchNormalLambda, const CachedFrictionPatch& patch) const {
 		return patch.anchorCount == 2 ? 0.5f * patchNormalLambda : patchNormalLambda;
 	}
 
 	// Persistent friction anchors use tangent-plane error as a bias toward sticking.
 	Vec3 frictionAnchorTangentialError(const ContactManifold& manifold,
-	    const CachedFrictionPatch& patch,
-	    const CachedFrictionAnchor& anchor) const {
+		const CachedFrictionPatch& patch,
+		const CachedFrictionAnchor& anchor) const {
 		const Vec3 pointAWorld = bodyWorldPoint(manifold.bodyA, anchor.localPointA);
 		const Vec3 pointBWorld = bodyWorldPoint(manifold.bodyB, anchor.localPointB);
 		const Vec3 normalWorld =
-		    normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
+			normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
 		Vec3 errorWorld = pointAWorld - pointBWorld;
 		errorWorld -= normalWorld * dot(errorWorld, normalWorld);
 		return errorWorld;
@@ -945,17 +945,17 @@ struct ContactManifoldCache {
 	// of the patch's accumulated normal impulse as its friction limit. Its tangent
 	// bias pulls the two persistent anchor points back together.
 	std::vector<FrictionAnchorSolverRow> createFrictionAnchorSolverRows(
-	    const std::vector<ContactPoint>& contacts, float dt) const {
+		const std::vector<ContactPoint>& contacts, float dt) const {
 		std::vector<FrictionAnchorSolverRow> frictionAnchorRows;
 
 		for (int manifoldIndex = 0; manifoldIndex < static_cast<int>(manifolds.size());
-		    ++manifoldIndex) {
+			++manifoldIndex) {
 			const ContactManifold& manifold = manifolds[manifoldIndex];
 			for (int patchIndex = 0; patchIndex < static_cast<int>(manifold.frictionPatches.size());
-			    ++patchIndex) {
+				++patchIndex) {
 				const CachedFrictionPatch& patch = manifold.frictionPatches[patchIndex];
 				const float patchNormalLambda =
-				    frictionPatchNormalLambda(contacts, manifoldIndex, patchIndex);
+					frictionPatchNormalLambda(contacts, manifoldIndex, patchIndex);
 				const float normalLambda = frictionAnchorNormalLimit(patchNormalLambda, patch);
 				for (int anchorIndex = 0; anchorIndex < patch.anchorCount; ++anchorIndex) {
 					const CachedFrictionAnchor& anchor = patch.anchors[anchorIndex];
@@ -966,11 +966,11 @@ struct ContactManifoldCache {
 					solveRow.contact.bodyA = manifold.bodyA;
 					solveRow.contact.bodyB = manifold.bodyB;
 					solveRow.contact.pointWorld =
-					    bodyWorldPoint(manifold.bodyA, anchor.localPointA);
+						bodyWorldPoint(manifold.bodyA, anchor.localPointA);
 					solveRow.contact.pointBWorld =
-					    bodyWorldPoint(manifold.bodyB, anchor.localPointB);
+						bodyWorldPoint(manifold.bodyB, anchor.localPointB);
 					solveRow.contact.normalWorld =
-					    normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
+						normalizedOrZero(bodyWorldVector(manifold.bodyB, patch.normalLocalB));
 					solveRow.contact.muStatic = patch.muStatic;
 					solveRow.contact.muDynamic = patch.muDynamic;
 					solveRow.contact.normalLambda = normalLambda;
@@ -979,20 +979,20 @@ struct ContactManifoldCache {
 					solveRow.contact.bias = 0.0f;
 					if (dt > 0.0f) {
 						const Vec3 tangentialError =
-						    frictionAnchorTangentialError(manifold, patch, anchor);
+							frictionAnchorTangentialError(manifold, patch, anchor);
 						const float invDt = frictionAnchorBiasFactor / dt;
 						solveRow.contact.frictionBias0 =
-						    dot(tangentialError, solveRow.contact.tangent0World) * invDt;
+							dot(tangentialError, solveRow.contact.tangent0World) * invDt;
 						solveRow.contact.frictionBias1 =
-						    dot(tangentialError, solveRow.contact.tangent1World) * invDt;
+							dot(tangentialError, solveRow.contact.tangent1World) * invDt;
 					}
 
 					const Vec3 warmStartImpulseWorld =
-					    anchor.cachedFrictionImpulseWorld * warmStartFactor;
+						anchor.cachedFrictionImpulseWorld * warmStartFactor;
 					const float staticLimit = std::max(0.0f, patch.muStatic * normalLambda);
 					const float dynamicLimit = std::max(0.0f, patch.muDynamic * normalLambda);
 					setFrictionLambdasFromWorldImpulse(
-					    solveRow.contact, warmStartImpulseWorld, staticLimit, dynamicLimit);
+						solveRow.contact, warmStartImpulseWorld, staticLimit, dynamicLimit);
 
 					frictionAnchorRows.push_back(solveRow);
 				}
@@ -1014,25 +1014,25 @@ struct ContactManifoldCache {
 
 	// Normal lambdas change during PGS, so friction limits must track the latest support.
 	void refreshFrictionAnchorNormalLambdas(
-	    std::vector<FrictionAnchorSolverRow>& frictionAnchorRows,
-	    const std::vector<ContactPoint>& contacts) const {
+		std::vector<FrictionAnchorSolverRow>& frictionAnchorRows,
+		const std::vector<ContactPoint>& contacts) const {
 		for (FrictionAnchorSolverRow& solveRow : frictionAnchorRows) {
 			if (solveRow.manifoldIndex < 0
-			    || solveRow.manifoldIndex >= static_cast<int>(manifolds.size())) {
+				|| solveRow.manifoldIndex >= static_cast<int>(manifolds.size())) {
 				solveRow.contact.normalLambda = 0.0f;
 				continue;
 			}
 
 			const ContactManifold& manifold = manifolds[solveRow.manifoldIndex];
 			if (solveRow.patchIndex < 0
-			    || solveRow.patchIndex >= static_cast<int>(manifold.frictionPatches.size())) {
+				|| solveRow.patchIndex >= static_cast<int>(manifold.frictionPatches.size())) {
 				solveRow.contact.normalLambda = 0.0f;
 				continue;
 			}
 
 			const CachedFrictionPatch& patch = manifold.frictionPatches[solveRow.patchIndex];
 			const float patchNormalLambda =
-			    frictionPatchNormalLambda(contacts, solveRow.manifoldIndex, solveRow.patchIndex);
+				frictionPatchNormalLambda(contacts, solveRow.manifoldIndex, solveRow.patchIndex);
 			solveRow.contact.normalLambda = frictionAnchorNormalLimit(patchNormalLambda, patch);
 		}
 	}
@@ -1068,28 +1068,28 @@ struct ContactManifoldCache {
 			point.penetration = contact.penetration;
 			point.pointWorld = contact.pointWorld;
 			point.normalLocalB =
-			    normalizedOrZero(bodyLocalVector(manifold.bodyB, contact.normalWorld));
+				normalizedOrZero(bodyLocalVector(manifold.bodyB, contact.normalWorld));
 
 			if (contact.cacheFrictionPatchIndex < 0
-			    || contact.cacheFrictionPatchIndex
-			        >= static_cast<int>(manifold.frictionPatches.size())) {
+				|| contact.cacheFrictionPatchIndex
+					>= static_cast<int>(manifold.frictionPatches.size())) {
 				continue;
 			}
 
 			CachedFrictionPatch& patch = manifold.frictionPatches[contact.cacheFrictionPatchIndex];
 			if (contact.cacheFrictionAnchorIndex < 0
-			    || contact.cacheFrictionAnchorIndex >= patch.anchorCount) {
+				|| contact.cacheFrictionAnchorIndex >= patch.anchorCount) {
 				continue;
 			}
 
 			patch.anchors[contact.cacheFrictionAnchorIndex].cachedFrictionImpulseWorld +=
-			    frictionImpulseWorld(contact);
+				frictionImpulseWorld(contact);
 		}
 	}
 
 	// Strong-friction rows overwrite anchor tangent memory after the friction solve.
 	void writeBackSolvedFrictionAnchorImpulses(
-	    const std::vector<FrictionAnchorSolverRow>& frictionAnchorRows) {
+		const std::vector<FrictionAnchorSolverRow>& frictionAnchorRows) {
 		for (ContactManifold& manifold : manifolds) {
 			for (CachedFrictionPatch& patch : manifold.frictionPatches) {
 				patch.broken = false;
@@ -1101,13 +1101,13 @@ struct ContactManifoldCache {
 
 		for (const FrictionAnchorSolverRow& solveRow : frictionAnchorRows) {
 			if (solveRow.manifoldIndex < 0
-			    || solveRow.manifoldIndex >= static_cast<int>(manifolds.size())) {
+				|| solveRow.manifoldIndex >= static_cast<int>(manifolds.size())) {
 				continue;
 			}
 
 			ContactManifold& manifold = manifolds[solveRow.manifoldIndex];
 			if (solveRow.patchIndex < 0
-			    || solveRow.patchIndex >= static_cast<int>(manifold.frictionPatches.size())) {
+				|| solveRow.patchIndex >= static_cast<int>(manifold.frictionPatches.size())) {
 				continue;
 			}
 
@@ -1118,7 +1118,7 @@ struct ContactManifoldCache {
 			}
 
 			patch.anchors[solveRow.anchorIndex].cachedFrictionImpulseWorld =
-			    frictionImpulseWorld(solveRow.contact);
+				frictionImpulseWorld(solveRow.contact);
 		}
 	}
 
@@ -1128,33 +1128,33 @@ struct ContactManifoldCache {
 	void pruneStaleManifolds() {
 		for (ContactManifold& manifold : manifolds) {
 			manifold.frictionPatches.erase(std::remove_if(manifold.frictionPatches.begin(),
-			                                   manifold.frictionPatches.end(),
-			                                   [](const CachedFrictionPatch& patch) {
-				                                   return !patch.matchedThisFrame
-				                                       || patch.contactCount == 0
-				                                       || patch.anchorCount == 0;
-			                                   }),
-			    manifold.frictionPatches.end());
+											   manifold.frictionPatches.end(),
+											   [](const CachedFrictionPatch& patch) {
+												   return !patch.matchedThisFrame
+													   || patch.contactCount == 0
+													   || patch.anchorCount == 0;
+											   }),
+				manifold.frictionPatches.end());
 
 			manifold.points.erase(
-			    std::remove_if(manifold.points.begin(),
-			        manifold.points.end(),
-			        [](const CachedContactPoint& point) { return !point.matchedThisFrame; }),
-			    manifold.points.end());
+				std::remove_if(manifold.points.begin(),
+					manifold.points.end(),
+					[](const CachedContactPoint& point) { return !point.matchedThisFrame; }),
+				manifold.points.end());
 		}
 
 		manifolds.erase(
-		    std::remove_if(manifolds.begin(),
-		        manifolds.end(),
-		        [](const ContactManifold& manifold) { return manifold.points.empty(); }),
-		    manifolds.end());
+			std::remove_if(manifolds.begin(),
+				manifolds.end(),
+				[](const ContactManifold& manifold) { return manifold.points.empty(); }),
+			manifolds.end());
 	}
 
 	// Finish-frame entry point
 
 	// Save solved impulses for the next frame and discard stale cache entries.
 	void finishFrame(const std::vector<ContactPoint>& contacts,
-	    const std::vector<FrictionAnchorSolverRow>& frictionAnchorRows) {
+		const std::vector<FrictionAnchorSolverRow>& frictionAnchorRows) {
 		writeBackSolvedContactImpulses(contacts);
 		writeBackSolvedFrictionAnchorImpulses(frictionAnchorRows);
 		pruneStaleManifolds();

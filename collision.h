@@ -60,13 +60,13 @@ inline OrientedBox makeArticulationLinkObb(Articulation* articulation, int linkI
 inline std::array<Vec3, 8> boxLocalCorners(const Vec3& halfExtents) {
 	const Vec3& h = halfExtents;
 	return {Vec3(h.x(), h.y(), h.z()),
-	    Vec3(-h.x(), h.y(), h.z()),
-	    Vec3(h.x(), -h.y(), h.z()),
-	    Vec3(-h.x(), -h.y(), h.z()),
-	    Vec3(h.x(), h.y(), -h.z()),
-	    Vec3(-h.x(), h.y(), -h.z()),
-	    Vec3(h.x(), -h.y(), -h.z()),
-	    Vec3(-h.x(), -h.y(), -h.z())};
+		Vec3(-h.x(), h.y(), h.z()),
+		Vec3(h.x(), -h.y(), h.z()),
+		Vec3(-h.x(), -h.y(), h.z()),
+		Vec3(h.x(), h.y(), -h.z()),
+		Vec3(-h.x(), h.y(), -h.z()),
+		Vec3(h.x(), -h.y(), -h.z()),
+		Vec3(-h.x(), -h.y(), -h.z())};
 }
 
 inline std::array<Vec3, 8> boxWorldCorners(const OrientedBox& box) {
@@ -86,7 +86,7 @@ inline std::array<Vec3, 8> articulationLinkBoxWorldCorners(Articulation* articul
 }
 
 inline ContactPoint makeGroundContact(
-    const ContactBody& body, const Vec3& pointWorld, float penetration) {
+	const ContactBody& body, const Vec3& pointWorld, float penetration) {
 	// Ground is the fixed z = 0 plane; +Z is the separating normal.
 	ContactPoint contact;
 	contact.bodyA = body;
@@ -117,7 +117,7 @@ inline int generateBoxGroundContacts(RigidBody* box, std::vector<ContactPoint>& 
 }
 
 inline int generateArticulationLinkGroundContacts(
-    Articulation* articulation, int linkId, std::vector<ContactPoint>& contacts) {
+	Articulation* articulation, int linkId, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	const std::array<Vec3, 8> corners = articulationLinkBoxWorldCorners(articulation, linkId);
 
@@ -125,7 +125,7 @@ inline int generateArticulationLinkGroundContacts(
 		const float depth = -corner.z();
 		if (depth > 0.0f) {
 			contacts.push_back(makeGroundContact(
-			    makeArticulationLinkContactBody(articulation, linkId), corner, depth));
+				makeArticulationLinkContactBody(articulation, linkId), corner, depth));
 			++numAdded;
 		}
 	}
@@ -134,7 +134,7 @@ inline int generateArticulationLinkGroundContacts(
 }
 
 inline int generateAbaGroundContacts(
-    Articulation* articulation, std::vector<ContactPoint>& contacts) {
+	Articulation* articulation, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
 		numAdded += generateArticulationLinkGroundContacts(articulation, linkId, contacts);
@@ -148,18 +148,18 @@ inline Vec3 obbAxis(const OrientedBox& box, int axis) {
 
 inline float obbProjectedRadius(const OrientedBox& box, const Vec3& axisWorld) {
 	return box.halfExtents.x() * std::abs(dot(axisWorld, obbAxis(box, 0)))
-	    + box.halfExtents.y() * std::abs(dot(axisWorld, obbAxis(box, 1)))
-	    + box.halfExtents.z() * std::abs(dot(axisWorld, obbAxis(box, 2)));
+		+ box.halfExtents.y() * std::abs(dot(axisWorld, obbAxis(box, 1)))
+		+ box.halfExtents.z() * std::abs(dot(axisWorld, obbAxis(box, 2)));
 }
 
 inline bool testObbSatAxis(const OrientedBox& a,
-    const OrientedBox& b,
-    const Vec3& axisCandidate,
-    bool isFaceAxis,
-    bool faceOnA,
-    int axisA,
-    int axisB,
-    ObbSatResult& best) {
+	const OrientedBox& b,
+	const Vec3& axisCandidate,
+	bool isFaceAxis,
+	bool faceOnA,
+	int axisA,
+	int axisB,
+	ObbSatResult& best) {
 	const float axisLen2 = axisCandidate.squaredNorm();
 	if (axisLen2 < MIN_SAT_AXIS_SQUARED_NORM) {
 		return true;
@@ -211,13 +211,13 @@ inline ObbSatResult computeObbSat(const OrientedBox& a, const OrientedBox& b) {
 	for (int axisA = 0; axisA < 3; ++axisA) {
 		for (int axisB = 0; axisB < 3; ++axisB) {
 			if (!testObbSatAxis(a,
-			        b,
-			        cross(obbAxis(a, axisA), obbAxis(b, axisB)),
-			        false,
-			        false,
-			        axisA,
-			        axisB,
-			        best))
+					b,
+					cross(obbAxis(a, axisA), obbAxis(b, axisB)),
+					false,
+					false,
+					axisA,
+					axisB,
+					best))
 				return {};
 		}
 	}
@@ -226,10 +226,10 @@ inline ObbSatResult computeObbSat(const OrientedBox& a, const OrientedBox& b) {
 }
 
 inline ContactPoint makeObbContactPoint(const OrientedBox& a,
-    const OrientedBox& b,
-    const Vec3& pointAWorld,
-    const Vec3& pointBWorld,
-    const Vec3& normalWorld) {
+	const OrientedBox& b,
+	const Vec3& pointAWorld,
+	const Vec3& pointBWorld,
+	const Vec3& normalWorld) {
 	ContactPoint contact;
 	contact.bodyA = a.body;
 	contact.bodyB = b.body;
@@ -242,7 +242,7 @@ inline ContactPoint makeObbContactPoint(const OrientedBox& a,
 }
 
 inline std::array<Vec3, 4> boxFaceVertices(
-    const OrientedBox& box, int faceAxis, const Vec3& outwardWorld) {
+	const OrientedBox& box, int faceAxis, const Vec3& outwardWorld) {
 	const int tangentAxis0 = (faceAxis + 1) % 3;
 	const int tangentAxis1 = (faceAxis + 2) % 3;
 	const Vec3 faceNormal = obbAxis(box, faceAxis);
@@ -252,13 +252,13 @@ inline std::array<Vec3, 4> boxFaceVertices(
 	const Vec3 tangent1 = obbAxis(box, tangentAxis1) * box.halfExtents(tangentAxis1);
 
 	return {faceCenter - tangent0 - tangent1,
-	    faceCenter + tangent0 - tangent1,
-	    faceCenter + tangent0 + tangent1,
-	    faceCenter - tangent0 + tangent1};
+		faceCenter + tangent0 - tangent1,
+		faceCenter + tangent0 + tangent1,
+		faceCenter - tangent0 + tangent1};
 }
 
 inline std::vector<Vec3> clipPolygonAgainstPlane(
-    const std::vector<Vec3>& polygon, const Vec3& planeNormal, float planeOffset) {
+	const std::vector<Vec3>& polygon, const Vec3& planeNormal, float planeOffset) {
 	std::vector<Vec3> clipped;
 	if (polygon.empty()) {
 		return clipped;
@@ -291,14 +291,14 @@ inline std::vector<Vec3> clipPolygonAgainstPlane(
 }
 
 inline int generateObbFaceContacts(const OrientedBox& a,
-    const OrientedBox& b,
-    const ObbSatResult& sat,
-    std::vector<ContactPoint>& contacts) {
+	const OrientedBox& b,
+	const ObbSatResult& sat,
+	std::vector<ContactPoint>& contacts) {
 	const OrientedBox& reference = sat.referenceFaceOnA ? a : b;
 	const OrientedBox& incident = sat.referenceFaceOnA ? b : a;
 	const Vec3 referenceOutward = sat.referenceFaceOnA ? -sat.normalWorld : sat.normalWorld;
 	const Vec3 referenceCenter =
-	    reference.centerWorld + referenceOutward * reference.halfExtents(sat.referenceAxis);
+		reference.centerWorld + referenceOutward * reference.halfExtents(sat.referenceAxis);
 
 	const int referenceTangentAxis0 = (sat.referenceAxis + 1) % 3;
 	const int referenceTangentAxis1 = (sat.referenceAxis + 2) % 3;
@@ -317,20 +317,20 @@ inline int generateObbFaceContacts(const OrientedBox& a,
 	}
 
 	const std::array<Vec3, 4> incidentVertices =
-	    boxFaceVertices(incident, incidentAxis, incidentOutward);
+		boxFaceVertices(incident, incidentAxis, incidentOutward);
 	std::vector<Vec3> polygon(incidentVertices.begin(), incidentVertices.end());
 	polygon = clipPolygonAgainstPlane(polygon,
-	    referenceTangent0,
-	    dot(referenceTangent0, referenceCenter) + reference.halfExtents(referenceTangentAxis0));
+		referenceTangent0,
+		dot(referenceTangent0, referenceCenter) + reference.halfExtents(referenceTangentAxis0));
 	polygon = clipPolygonAgainstPlane(polygon,
-	    -referenceTangent0,
-	    dot(-referenceTangent0, referenceCenter) + reference.halfExtents(referenceTangentAxis0));
+		-referenceTangent0,
+		dot(-referenceTangent0, referenceCenter) + reference.halfExtents(referenceTangentAxis0));
 	polygon = clipPolygonAgainstPlane(polygon,
-	    referenceTangent1,
-	    dot(referenceTangent1, referenceCenter) + reference.halfExtents(referenceTangentAxis1));
+		referenceTangent1,
+		dot(referenceTangent1, referenceCenter) + reference.halfExtents(referenceTangentAxis1));
 	polygon = clipPolygonAgainstPlane(polygon,
-	    -referenceTangent1,
-	    dot(-referenceTangent1, referenceCenter) + reference.halfExtents(referenceTangentAxis1));
+		-referenceTangent1,
+		dot(-referenceTangent1, referenceCenter) + reference.halfExtents(referenceTangentAxis1));
 
 	int numAdded = 0;
 	for (const Vec3& incidentPoint : polygon) {
@@ -355,13 +355,13 @@ struct BoxEdgeSegment {
 };
 
 inline BoxEdgeSegment supportEdge(
-    const OrientedBox& box, int edgeAxis, const Vec3& supportDirectionWorld) {
+	const OrientedBox& box, int edgeAxis, const Vec3& supportDirectionWorld) {
 	Vec3 local = Vec3::Zero();
 	for (int axis = 0; axis < 3; ++axis) {
 		if (axis != edgeAxis) {
 			local(axis) = dot(supportDirectionWorld, obbAxis(box, axis)) >= 0.0f
-			    ? box.halfExtents(axis)
-			    : -box.halfExtents(axis);
+				? box.halfExtents(axis)
+				: -box.halfExtents(axis);
 		}
 	}
 
@@ -373,7 +373,7 @@ inline BoxEdgeSegment supportEdge(
 }
 
 inline void closestPointsBetweenSegments(
-    const BoxEdgeSegment& edgeA, const BoxEdgeSegment& edgeB, Vec3& pointA, Vec3& pointB) {
+	const BoxEdgeSegment& edgeA, const BoxEdgeSegment& edgeB, Vec3& pointA, Vec3& pointB) {
 	const Vec3 directionA = edgeA.point1 - edgeA.point0;
 	const Vec3 directionB = edgeB.point1 - edgeB.point0;
 	const Vec3 startDelta = edgeA.point0 - edgeB.point0;
@@ -400,9 +400,9 @@ inline void closestPointsBetweenSegments(
 			const float denominator = lengthA2 * lengthB2 - directionsDot * directionsDot;
 			if (denominator > MIN_SAT_AXIS_SQUARED_NORM) {
 				parameterA = std::clamp(
-				    (directionsDot * directionBStart - directionAStart * lengthB2) / denominator,
-				    0.0f,
-				    1.0f);
+					(directionsDot * directionBStart - directionAStart * lengthB2) / denominator,
+					0.0f,
+					1.0f);
 			}
 
 			parameterB = (directionsDot * parameterA + directionBStart) / lengthB2;
@@ -421,9 +421,9 @@ inline void closestPointsBetweenSegments(
 }
 
 inline int generateObbEdgeContact(const OrientedBox& a,
-    const OrientedBox& b,
-    const ObbSatResult& sat,
-    std::vector<ContactPoint>& contacts) {
+	const OrientedBox& b,
+	const ObbSatResult& sat,
+	std::vector<ContactPoint>& contacts) {
 	if (!sat.hasEdgeFeature) {
 		return 0;
 	}
@@ -438,7 +438,7 @@ inline int generateObbEdgeContact(const OrientedBox& a,
 }
 
 inline int generateObbContacts(
-    const OrientedBox& a, const OrientedBox& b, std::vector<ContactPoint>& contacts) {
+	const OrientedBox& a, const OrientedBox& b, std::vector<ContactPoint>& contacts) {
 	const ObbSatResult sat = computeObbSat(a, b);
 	if (!sat.intersects) {
 		return 0;
@@ -453,13 +453,13 @@ inline int generateObbContacts(
 }
 
 inline int generateArticulationLinkBoxContacts(
-    Articulation* articulation, int linkId, RigidBody* box, std::vector<ContactPoint>& contacts) {
+	Articulation* articulation, int linkId, RigidBody* box, std::vector<ContactPoint>& contacts) {
 	return generateObbContacts(
-	    makeArticulationLinkObb(articulation, linkId), makeRigidBodyObb(box), contacts);
+		makeArticulationLinkObb(articulation, linkId), makeRigidBodyObb(box), contacts);
 }
 
 inline int generateAbaBoxContacts(
-    Articulation* articulation, RigidBody* box, std::vector<ContactPoint>& contacts) {
+	Articulation* articulation, RigidBody* box, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
 		numAdded += generateArticulationLinkBoxContacts(articulation, linkId, box, contacts);
@@ -468,8 +468,8 @@ inline int generateAbaBoxContacts(
 }
 
 inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulation,
-    RigidBody* box,
-    std::vector<CollisionCandidatePair>& candidatePairs) {
+	RigidBody* box,
+	std::vector<CollisionCandidatePair>& candidatePairs) {
 	int numAdded = 0;
 	const ContactBody boxBody = makeRigidContactBody(box);
 	const ContactBody groundBody = makeStaticContactBody();
@@ -484,7 +484,7 @@ inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulatio
 
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
 		candidatePairs.push_back(
-		    {makeArticulationLinkContactBody(articulation, linkId), groundBody});
+			{makeArticulationLinkContactBody(articulation, linkId), groundBody});
 		++numAdded;
 	}
 
@@ -492,14 +492,14 @@ inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulatio
 }
 
 inline int generateCandidatePairContacts(
-    const CollisionCandidatePair& candidatePair, std::vector<ContactPoint>& contacts) {
+	const CollisionCandidatePair& candidatePair, std::vector<ContactPoint>& contacts) {
 	const ContactBody& bodyA = candidatePair.bodyA;
 	const ContactBody& bodyB = candidatePair.bodyB;
 
 	if (bodyA.type == ContactBodyType::ArticulationLink
-	    && bodyB.type == ContactBodyType::RigidBody) {
+		&& bodyB.type == ContactBodyType::RigidBody) {
 		return generateArticulationLinkBoxContacts(
-		    bodyA.articulation, bodyA.linkId, bodyB.rigid, contacts);
+			bodyA.articulation, bodyA.linkId, bodyB.rigid, contacts);
 	}
 
 	if (bodyA.type == ContactBodyType::RigidBody && bodyB.type == ContactBodyType::Static) {
@@ -514,7 +514,7 @@ inline int generateCandidatePairContacts(
 }
 
 inline int generateCandidatePairContacts(const std::vector<CollisionCandidatePair>& candidatePairs,
-    std::vector<ContactPoint>& contacts) {
+	std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	for (const CollisionCandidatePair& candidatePair : candidatePairs) {
 		numAdded += generateCandidatePairContacts(candidatePair, contacts);
