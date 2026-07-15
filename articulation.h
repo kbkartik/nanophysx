@@ -182,6 +182,8 @@ inline Joint makeSphericalJoint(const Vec3& parentComToJoint,
 struct Link {
 	BodyProperties properties;
 	Joint joint;
+	// Coordinate frame without mass or collision geometry.
+	bool isVirtual = false;
 	Transform3 poseWorld = identityTransform3();
 	SpatialVec twistLocal = SpatialVec::Zero();
 
@@ -235,7 +237,7 @@ struct Articulation {
 	int appendLink(Link link, Joint joint, int parentLink) {
 		const int childLink = linkCount();
 		assert(parentLink >= -1 && parentLink < childLink);
-		assert(link.properties.mass > 0.0f);
+		assert(link.isVirtual ? link.properties.mass == 0.0f : link.properties.mass > 0.0f);
 		joint.parentLink = parentLink;
 		joint.childLink = childLink;
 		joint.dofOffset = totalDofs;

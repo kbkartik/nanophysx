@@ -137,6 +137,9 @@ inline int generateAbaGroundContacts(
 	Articulation* articulation, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
+		if (articulation->links[linkId].isVirtual) {
+			continue;
+		}
 		numAdded += generateArticulationLinkGroundContacts(articulation, linkId, contacts);
 	}
 	return numAdded;
@@ -462,6 +465,9 @@ inline int generateAbaBoxContacts(
 	Articulation* articulation, RigidBody* box, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
+		if (articulation->links[linkId].isVirtual) {
+			continue;
+		}
 		numAdded += generateArticulationLinkBoxContacts(articulation, linkId, box, contacts);
 	}
 	return numAdded;
@@ -475,6 +481,9 @@ inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulatio
 	const ContactBody groundBody = makeStaticContactBody();
 
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
+		if (articulation->links[linkId].isVirtual) {
+			continue;
+		}
 		candidatePairs.push_back({makeArticulationLinkContactBody(articulation, linkId), boxBody});
 		++numAdded;
 	}
@@ -483,6 +492,9 @@ inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulatio
 	++numAdded;
 
 	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
+		if (articulation->links[linkId].isVirtual) {
+			continue;
+		}
 		candidatePairs.push_back(
 			{makeArticulationLinkContactBody(articulation, linkId), groundBody});
 		++numAdded;
