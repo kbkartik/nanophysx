@@ -1,5 +1,10 @@
 #pragma once
 
+enum class HandRootJointMode { Revolute, Spherical };
+
+// Set to Spherical to restore the original hand roots.
+static constexpr HandRootJointMode HAND_ROOT_JOINT_MODE = HandRootJointMode::Revolute;
+
 // Time integration and world
 static constexpr float PHYSICS_DT = 0.01f;
 static constexpr float GRAVITY_ACCELERATION = -9.81f;
