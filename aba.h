@@ -324,6 +324,39 @@ inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 	return forwardDynamicsABA(articulation, appliedForces, gravity, scratch);
 }
 
+// used in differential IK
+inline Eigen::VectorXf computeGravityCompensationForces(const Articulation& articulation,
+	const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION)) {
+	Eigen::VectorXf forces = Eigen::VectorXf::Zero(articulation.dofCount());
+	std::vector<SpatialVec> linkForces(articulation.linkCount(), SpatialVec::Zero());
+
+	for (int jointId = 0; jointId < articulation.jointCount(); ++jointId) {
+		const Joint& joint = articulation.links[jointId].joint;
+		const Link& child = articulation.links[joint.childLink];
+		const Vec3 gravityInLink = rotate(child.poseWorld.q.conjugate(), gravity);
+		linkForces[joint.childLink] = spatialZeroAccelerationForceAtComFrame(
+			child.properties.mass, gravityInLink, SpatialVec::Zero(), child.properties.inertiaBody);
+	}
+
+	for (int jointId = articulation.jointCount() - 1; jointId >= 0; --jointId) {
+		const Joint& joint = articulation.links[jointId].joint;
+		const int childLink = joint.childLink;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			if (!joint.dofLocked[localDof]) {
+				forces(joint.dofOffset + localDof) = spatialDotProduct(
+					spatialTranspose(joint.motionSubspace(localDof)), linkForces[childLink]);
+			}
+		}
+		if (joint.parentLink >= 0) {
+			const SpatialMat childToParentForce = getInverseSpatialTransformationMat(
+				joint.rotationParentToChild, joint.parentComToChildComInChild);
+			linkForces[joint.parentLink] += childToParentForce * linkForces[childLink];
+		}
+	}
+
+	return forces;
+}
+
 // Load vector-form revolute state, then compute the corresponding generalized accelerations.
 inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
 	const Eigen::VectorXf& positions,
