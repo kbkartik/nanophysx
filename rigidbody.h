@@ -8,11 +8,26 @@
 // Physical and box-collision properties shared by free rigid bodies and
 // articulated links. Their runtime pose and velocity state remains separate.
 struct BodyProperties {
-	float mass = DEFAULT_BODY_MASS;
-	Mat3 inertiaBody = Mat3::Identity();
-	Vec3 halfExtents = Vec3::Constant(DEFAULT_BODY_HALF_EXTENT);
-	float maxContactImpulse = MAX_CONTACT_IMPULSE;
+	float mass = 0.0f;				  // units: kg
+	Mat3 inertiaBody = Mat3::Zero();  // units: kg*m^2
+	Vec3 halfExtents = Vec3::Zero();  // units: m
+	float maxContactImpulse = 0.0f;	  // units: N*s
 };
+
+// Create the physical properties of a uniform box.
+inline BodyProperties makeBoxBodyProperties(float mass, const Vec3& halfExtents) {
+	BodyProperties properties;
+	properties.mass = mass;
+	properties.halfExtents = halfExtents;
+	properties.inertiaBody(0, 0) =
+		mass * (halfExtents.y() * halfExtents.y() + halfExtents.z() * halfExtents.z()) / 3.0f;
+	properties.inertiaBody(1, 1) =
+		mass * (halfExtents.x() * halfExtents.x() + halfExtents.z() * halfExtents.z()) / 3.0f;
+	properties.inertiaBody(2, 2) =
+		mass * (halfExtents.x() * halfExtents.x() + halfExtents.y() * halfExtents.y()) / 3.0f;
+	properties.maxContactImpulse = MAX_CONTACT_IMPULSE;
+	return properties;
+}
 
 /*
 RigidBody follows Baraff's "Rigid Body Simulation I" state layout:
