@@ -1,12 +1,13 @@
 #pragma once
 
-enum class HandRootJointMode { Revolute, Spherical };
-
-// Set to Spherical to restore the original hand roots.
-static constexpr HandRootJointMode HAND_ROOT_JOINT_MODE = HandRootJointMode::Revolute;
-
-// Time integration and world
-static constexpr float PHYSICS_DT = 0.01f;
+// Internal units unless stated otherwise:
+// distance m, mass kg, time s, angle rad, force N, torque N*m, and impulse N*s.
+// Canonical NanoSim application cadence. Tests exercise these production values.
+// Physics and low-level controller substep
+static constexpr float PHYSICS_DT = 0.001f;
+// One policy action is held across this many controller and physics substeps.
+static constexpr int ENVIRONMENT_DECIMATION = 10;
+static constexpr float ENVIRONMENT_DT = PHYSICS_DT * ENVIRONMENT_DECIMATION;
 static constexpr float GRAVITY_ACCELERATION = -9.81f;
 static constexpr float RIGID_BODY_MOMENTUM_DAMPING_RATE = 0.1f;
 
@@ -17,14 +18,14 @@ static constexpr float BAUMGARTE = 0.8f;
 static constexpr float PENETRATION_SLOP = 0.001f;
 static constexpr float STATIC_FRICTION = 0.6f;
 static constexpr float DYNAMIC_FRICTION = 0.45f;
-static constexpr int SOLVER_POSITION_ITERATIONS = 20;
+static constexpr int SOLVER_POSITION_ITERATIONS = 50;
 static constexpr int SOLVER_VELOCITY_ITERATIONS = 1;
 static constexpr float MAX_CONTACT_IMPULSE = 500.0f;
 static constexpr float JOINT_LIMIT_ERP = 0.8f;
 
 // Contact manifold persistence
-static constexpr float CONTACT_MATCH_DISTANCE = 0.05f;
-static constexpr float CONTACT_BREAKING_THRESHOLD = 0.03f;
+static constexpr float CONTACT_MATCH_DISTANCE = 0.002f;
+static constexpr float CONTACT_BREAKING_THRESHOLD = 0.0005f;
 static constexpr float CONTACT_MIN_NORMAL_DOT = 0.95f;
 static constexpr float FRICTION_PATCH_MIN_NORMAL_DOT = 0.999f;
 static constexpr float CONTACT_WARM_START_FACTOR = 0.85f;
