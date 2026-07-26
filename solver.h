@@ -21,18 +21,14 @@ struct PGSSolverSettings {
 	float jointLimitErp = JOINT_LIMIT_ERP;
 };
 
-struct ContactSolveState {
-	std::vector<FrictionAnchorSolverRow> frictionRows;
-};
-
 struct PGSSolveState {
-	ContactSolveState contacts;
+	std::vector<FrictionAnchorSolverRow> frictionRows;
 	ImplicitDriveState jointDrives;
 	JointLimitState jointLimits;
 	Eigen::VectorXf velocityBeforeConstraints;
 };
 
-inline ContactSolveState prepareContactSolve(ContactManifoldCache& manifolds,
+inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	float dt,
 	const PGSSolverSettings& settings) {
@@ -40,22 +36,22 @@ inline ContactSolveState prepareContactSolve(ContactManifoldCache& manifolds,
 	prepareContactPoints(contacts, dt, settings.contactBaumgarte, settings.contactPenetrationSlop);
 	manifolds.applyNormalWarmStart(contacts);
 
-	ContactSolveState state;
-	state.frictionRows = manifolds.createFrictionAnchorSolverRows(contacts, dt);
-	manifolds.applyFrictionAnchorWarmStart(state.frictionRows);
-	return state;
+	std::vector<FrictionAnchorSolverRow> frictionRows =
+		manifolds.createFrictionAnchorSolverRows(contacts, dt);
+	manifolds.applyFrictionAnchorWarmStart(frictionRows);
+	return frictionRows;
 }
 
 inline void solveContactIteration(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
-	ContactSolveState& state) {
+	std::vector<FrictionAnchorSolverRow>& frictionRows) {
 	for (ContactPoint& contact : contacts) {
 		const float deltaLambda = updateNormalLambda(contact);
 		applyContactImpulse(contact, contact.normalWorld * deltaLambda);
 	}
 
-	manifolds.refreshFrictionAnchorNormalLambdas(state.frictionRows, contacts);
-	for (FrictionAnchorSolverRow& row : state.frictionRows) {
+	manifolds.refreshFrictionAnchorNormalLambdas(frictionRows, contacts);
+	for (FrictionAnchorSolverRow& row : frictionRows) {
 		row.staticFrictionBroken = false;
 		const Vec3 deltaFrictionLambda0 = updateFrictionLambda(row.contact,
 			row.contact.tangent0World,
@@ -71,22 +67,6 @@ inline void solveContactIteration(ContactManifoldCache& manifolds,
 			row.staticFrictionBroken);
 		applyContactImpulse(row.contact, deltaFrictionLambda1);
 	}
-}
-
-inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, ContactSolveState& state) {
-	for (ContactPoint& contact : contacts) {
-		contact.normalTargetVelocity = contact.restitutionTargetVelocity;
-	}
-	for (FrictionAnchorSolverRow& row : state.frictionRows) {
-		row.contact.frictionBias0 = 0.0f;
-		row.contact.frictionBias1 = 0.0f;
-	}
-}
-
-inline void finishContactSolve(ContactManifoldCache& manifolds,
-	const std::vector<ContactPoint>& contacts,
-	const ContactSolveState& state) {
-	manifolds.finishFrame(contacts, state.frictionRows);
 }
 
 inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
@@ -106,7 +86,7 @@ inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
 	const ABAScratch scratch = prepareABAScratch(articulation);
 	state.jointDrives = prepareImplicitDrive(articulation, dt, scratch);
 	state.jointLimits = prepareJointLimits(articulation, scratch);
-	state.contacts = prepareContactSolve(manifolds, contacts, dt, settings);
+	state.frictionRows = prepareContactSolve(manifolds, contacts, dt, settings);
 	return state;
 }
 
@@ -117,14 +97,20 @@ inline void solvePGSIteration(ContactManifoldCache& manifolds,
 	float dt,
 	bool velocityIteration,
 	const PGSSolverSettings& settings) {
-	solveContactIteration(manifolds, contacts, state.contacts);
+	solveContactIteration(manifolds, contacts, state.frictionRows);
 	solveImplicitDriveIteration(articulation, state.jointDrives);
 	solveJointLimitIteration(
 		articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
 }
 
 inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, PGSSolveState& state) {
-	beginVelocityPhase(contacts, state.contacts);
+	for (ContactPoint& contact : contacts) {
+		contact.normalTargetVelocity = contact.restitutionTargetVelocity;
+	}
+	for (FrictionAnchorSolverRow& row : state.frictionRows) {
+		row.contact.frictionBias0 = 0.0f;
+		row.contact.frictionBias1 = 0.0f;
+	}
 }
 
 inline void finishPGSSolve(ContactManifoldCache& manifolds,
@@ -132,7 +118,8 @@ inline void finishPGSSolve(ContactManifoldCache& manifolds,
 	Articulation& articulation,
 	const PGSSolveState& state,
 	float dt) {
-	finishContactSolve(manifolds, contacts, state.contacts);
+	// Finish contact solve.
+	manifolds.finishFrame(contacts, state.frictionRows);
 	if (dt <= 0.0f || state.velocityBeforeConstraints.size() != articulation.dofCount()) {
 		return;
 	}
