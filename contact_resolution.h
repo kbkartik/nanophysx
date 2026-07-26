@@ -304,7 +304,6 @@ inline void applyBodyImpulse(ContactBody& body, const Vec3& pointWorld, const Ve
 		case ContactBodyType::RigidBody: {
 			const Vec3 r = pointWorld - body.rigid->position;
 			body.rigid->applyImpulse(impulseWorld, r);
-			body.rigid->computeAuxiliaries();
 			return;
 		}
 

@@ -388,9 +388,4 @@ struct Articulation {
 			joint.setOrientation(nextOrientation);
 		}
 	}
-
-	void integrateJoints(const Eigen::VectorXf& accelerations, float dt) {
-		integrateJointVelocities(accelerations, dt);
-		integrateJointPositions(dt);
-	}
 };

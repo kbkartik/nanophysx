@@ -155,7 +155,8 @@ inline void solvePGSConstraints(ContactManifoldCache& manifolds,
 	finishPGSSolve(manifolds, contacts, articulation, state, dt);
 }
 
-// Advance the fixed first scene: one articulation, one rigid box, and z = 0 ground.
+// Advance one articulation and one rigid box on the ground.
+// Integrate velocities before PGS constraints and poses afterward.
 inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 	Articulation& articulation,
 	RigidBody& box,
@@ -164,7 +165,7 @@ inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 	const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION),
 	const PGSSolverSettings& settings = {}) {
 	articulation.updateKinematics();
-	box.computeAuxiliaries();
+	box.updateDerivedQuantities();
 
 	box.applyForce(box.properties.mass * gravity);
 	Eigen::VectorXf appliedForces = Eigen::VectorXf::Zero(articulation.dofCount());
@@ -189,9 +190,8 @@ inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 	solvePGSConstraints(manifolds, contacts, articulation, dt, settings);
 
 	articulation.integrateJointPositions(dt);
-	box.integratePosition(dt);
+	box.integratePose(dt);
 	articulation.updateKinematics();
-	box.computeAuxiliaries();
 
 	box.clearAccumulators();
 	for (Link& link : articulation.links) {

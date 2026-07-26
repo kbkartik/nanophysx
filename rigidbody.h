@@ -38,7 +38,7 @@ RigidBody follows Baraff's "Rigid Body Simulation I" state layout:
   P: linear momentum
   L: angular momentum
 
-Auxiliary velocity and inertia values are recomputed from that state, and
+Derived velocity and inertia values are updated from that state, and
 integration uses symplectic Euler: update momenta, recompute velocities, then
 advance position and orientation.
 */
@@ -47,34 +47,40 @@ struct RigidBody {
 	BodyProperties properties;
 
 	// Primary state.
-	Vec3 position = Vec3::Zero();
+	Vec3 position = Vec3::Zero();  // units: m
 	Quat orientation = Quat::Identity();
-	Vec3 linearMomentum = Vec3::Zero();
-	Vec3 angularMomentum = Vec3::Zero();
+	Vec3 linearMomentum = Vec3::Zero();	  // units: kg*m/s
+	Vec3 angularMomentum = Vec3::Zero();  // units: kg*m^2/s
 
 	// Derived inverse properties.
-	float inverseMass = 1.0f;
-	Mat3 inverseInertiaBody = Mat3::Identity();
+	float inverseMass = 0.0f;				 // units: 1/kg
+	Mat3 inverseInertiaBody = Mat3::Zero();	 // units: 1/(kg*m^2)
 
 	// Derived quantities from the current state.
-	Vec3 linearVelocity = Vec3::Zero();
-	Vec3 angularVelocity = Vec3::Zero();
-	Mat3 I_inv = Mat3::Zero();
+	Vec3 linearVelocity = Vec3::Zero();	  // units: m/s
+	Vec3 angularVelocity = Vec3::Zero();  // units: rad/s
+	Mat3 I_inv = Mat3::Zero();			  // units: 1/(kg*m^2)
 
-	Vec3 forceAccum = Vec3::Zero();
-	Vec3 torqueAccum = Vec3::Zero();
+	Vec3 forceAccum = Vec3::Zero();	  // units: N
+	Vec3 torqueAccum = Vec3::Zero();  // units: N*m
 
-	// Recompute velocities and world inverse inertia from the primary state.
-	void computeAuxiliaries() {
+	void updateVelocities() {
+		linearVelocity = linearMomentum * inverseMass;
+		angularVelocity = I_inv * angularMomentum;
+	}
+
+	void updateWorldInverseInertia() {
+		Mat3 R = quatToMat3(orientation);
+		I_inv = R * inverseInertiaBody * R.transpose();
+	}
+
+	// Update all quantities derived from physical properties and primary state.
+	void updateDerivedQuantities() {
 		orientation = orientation.normalized();
 		inverseMass = properties.mass > 0.0f ? 1.0f / properties.mass : 0.0f;
 		inverseInertiaBody = inverseOrZero(properties.inertiaBody);
-
-		Mat3 R = quatToMat3(orientation);
-		I_inv = R * inverseInertiaBody * R.transpose();
-
-		linearVelocity = linearMomentum * inverseMass;
-		angularVelocity = I_inv * angularMomentum;
+		updateWorldInverseInertia();
+		updateVelocities();
 	}
 
 	void applyForce(const Vec3& f) {
@@ -85,6 +91,7 @@ struct RigidBody {
 	void applyImpulse(const Vec3& j, const Vec3& r) {
 		linearMomentum += j;
 		angularMomentum += cross(r, j);
+		updateVelocities();
 	}
 
 	void integrateVelocities(float dt) {
@@ -99,10 +106,10 @@ struct RigidBody {
 		linearMomentum *= damping;
 		angularMomentum *= damping;
 
-		computeAuxiliaries();
+		updateVelocities();
 	}
 
-	void integratePosition(float dt) {
+	void integratePose(float dt) {
 		if (inverseMass == 0.0f)
 			return;
 
@@ -116,12 +123,8 @@ struct RigidBody {
 		orientation.y() += 0.5f * dt * qdot.y();
 		orientation.z() += 0.5f * dt * qdot.z();
 		orientation = orientation.normalized();
-		computeAuxiliaries();
-	}
-
-	void integrate(float dt) {
-		integrateVelocities(dt);
-		integratePosition(dt);
+		updateWorldInverseInertia();
+		updateVelocities();
 	}
 
 	void clearAccumulators() {
@@ -129,24 +132,3 @@ struct RigidBody {
 		torqueAccum = Vec3::Zero();
 	}
 };
-
-/*
-Create a uniform cube. The inertia tensor uses the solid-box formula with full
-side length 2 * halfExtent; off-diagonal terms are zero by symmetry.
-*/
-inline RigidBody makeCube(float mass, float halfExtent) {
-	RigidBody body;
-	body.properties.mass = mass;
-	body.properties.halfExtents = Vec3(halfExtent, halfExtent, halfExtent);
-	body.orientation = Quat::Identity();
-
-	float side = 2.0f * halfExtent;
-	float side2 = side * side;
-
-	float I = (mass * side2) / 6.0f;
-
-	body.properties.inertiaBody = Mat3::Identity() * I;
-
-	body.computeAuxiliaries();
-	return body;
-}
