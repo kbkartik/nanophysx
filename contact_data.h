@@ -34,16 +34,16 @@ struct ContactPoint {
 	ContactBody bodyA;
 	ContactBody bodyB;
 
-	Vec3 pointWorld = Vec3::Zero();	  // Body A witness.
-	Vec3 pointBWorld = Vec3::Zero();  // Body B witness.
+	Vec3 pointWorld = Vec3::Zero();	  // Body A witness, units: m.
+	Vec3 pointBWorld = Vec3::Zero();  // Body B witness, units: m.
 	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
 	Vec3 tangent0World = Vec3(1.0f, 0.0f, 0.0f);
 	Vec3 tangent1World = Vec3(0.0f, 1.0f, 0.0f);
 
-	float penetration = 0.0f;
+	float penetration = 0.0f;  // units: m
 
 	// PGS stores accumulated impulses so each iteration can clamp the total and
-	// apply only the delta.
+	// apply only the delta. Units: N*s.
 	float normalLambda = 0.0f;
 	float maxNormalImpulse = MAX_CONTACT_IMPULSE;
 	float frictionLambda0 = 0.0f;
@@ -59,6 +59,7 @@ struct ContactPoint {
 
 	// Bias terms are target velocities: normal bias corrects penetration, while
 	// friction bias pulls persistent anchors together in the tangent plane.
+	// Units: m/s.
 	float bias = 0.0f;
 	// Restitution is computed once from the pre-solver closing velocity. Position
 	// iterations use the larger of bounce and penetration targets; velocity
@@ -77,25 +78,25 @@ struct ContactPoint {
 
 // Persistent normal-contact memory for one body-pair anchor.
 struct CachedContactPoint {
-	Vec3 localPointA = Vec3::Zero();
-	Vec3 localPointB = Vec3::Zero();
+	Vec3 localPointA = Vec3::Zero();  // units: m
+	Vec3 localPointB = Vec3::Zero();  // units: m
 	Vec3 normalLocalB = Vec3(0.0f, 0.0f, 1.0f);
-	Vec3 pointWorld = Vec3::Zero();
+	Vec3 pointWorld = Vec3::Zero();	 // units: m
 
-	float penetration = 0.0f;
-	float cachedNormalLambda = 0.0f;
+	float penetration = 0.0f;		  // units: m
+	float cachedNormalLambda = 0.0f;  // units: N*s
 	int lifetime = 0;
 	bool matchedThisFrame = false;
 };
 
 // Persistent friction memory for one representative point in a friction patch.
 struct CachedFrictionAnchor {
-	Vec3 localPointA = Vec3::Zero();
-	Vec3 localPointB = Vec3::Zero();
-	Vec3 pointWorld = Vec3::Zero();
+	Vec3 localPointA = Vec3::Zero();  // units: m
+	Vec3 localPointB = Vec3::Zero();  // units: m
+	Vec3 pointWorld = Vec3::Zero();	  // units: m
 	// Store friction memory as a world vector because tangent axes are rebuilt
 	// from the current contact normal each frame.
-	Vec3 cachedFrictionImpulseWorld = Vec3::Zero();
+	Vec3 cachedFrictionImpulseWorld = Vec3::Zero();	 // units: N*s
 };
 
 // A group of nearby contacts that share friction memory through up to two anchors.

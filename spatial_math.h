@@ -59,7 +59,7 @@ inline Vec3 rotationVectorFromQuat(const Quat& q) {
 }
 
 struct Transform3 {
-	Vec3 p = Vec3::Zero();
+	Vec3 p = Vec3::Zero();	// units: m
 	Quat q = Quat::Identity();
 };
 
@@ -111,6 +111,10 @@ Rotation / transform notation used by reduced-coordinate articulation:
 - A vector named "...InChild" is resolved in the child frame.
 
 With Eigen's quaternion convention, rotate(q_ab, v_b) returns v_a.
+
+Spatial motion stores angular velocity in rad/s followed by linear velocity in
+m/s. Spatial force stores force in N followed by torque in N*m. Spatial
+position offsets use m.
 */
 
 inline SpatialVec makeSpatial(const Vec3& a, const Vec3& b) {
