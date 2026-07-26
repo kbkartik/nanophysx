@@ -420,26 +420,6 @@ inline Eigen::VectorXf computeGravityCompensationForces(const Articulation& arti
 	return forces;
 }
 
-// Load vector-form revolute state, then compute the corresponding generalized accelerations.
-inline Eigen::VectorXf forwardDynamicsABA(Articulation& articulation,
-	const Eigen::VectorXf& positions,
-	const Eigen::VectorXf& velocities,
-	const Eigen::VectorXf& appliedForces,
-	const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION)) {
-	// Spherical position is stored as qQuat, so only revolute positions come from this vector.
-	for (Link& link : articulation.links) {
-		Joint& joint = link.joint;
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			const int globalDof = joint.dofOffset + localDof;
-			if (joint.type == JointType::Revolute) {
-				joint.q[localDof] = positions(globalDof);
-			}
-			joint.setVelocity(localDof, velocities(globalDof));
-		}
-	}
-	return forwardDynamicsABA(articulation, appliedForces, gravity);
-}
-
 // Impulse propagation and response.
 inline std::vector<SpatialVec> propagateImpulseInward(const Articulation& articulation,
 	int linkId,

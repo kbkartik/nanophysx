@@ -7,8 +7,6 @@
 
 #include "joint_constraint.h"
 
-enum class DriveMode { Explicit, Implicit };
-
 inline JointVector sphericalDrivePositionError(const Articulation& articulation, int linkId) {
 	const Joint& joint = articulation.links[linkId].joint;
 	Vec3 targetRotationVector = Vec3::Zero();
@@ -40,31 +38,6 @@ inline JointVector jointDrivePositionError(const Articulation& articulation, int
 	return error;
 }
 
-inline Eigen::VectorXf buildAppliedForces(Articulation& articulation) {
-	Eigen::VectorXf appliedForces = Eigen::VectorXf::Zero(articulation.dofCount());
-	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
-		Joint& joint = articulation.links[linkId].joint;
-		const JointVector positionError = jointDrivePositionError(articulation, linkId);
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			const float velocity = joint.qd[localDof];
-
-			float driveForce = 0.0f;
-			if (!joint.dofLocked[localDof] && joint.motorEnabled[localDof]) {
-				const float requestedDriveForce = joint.kp[localDof] * positionError(localDof)
-					+ joint.kd[localDof] * (joint.targetQd[localDof] - velocity);
-				const float maxDriveForce = std::max(0.0f, joint.driveMaxForce[localDof]);
-				driveForce = std::isfinite(maxDriveForce)
-					? std::clamp(requestedDriveForce, -maxDriveForce, maxDriveForce)
-					: requestedDriveForce;
-			}
-
-			joint.setAppliedForce(localDof, driveForce);
-			appliedForces(joint.dofOffset + localDof) = joint.tau[localDof];
-		}
-	}
-	return appliedForces;
-}
-
 struct ImplicitDriveCoefficients {
 	float targetVelocityWithBias = 0.0f;
 	float velocityMultiplier = 0.0f;
@@ -82,7 +55,6 @@ struct ImplicitDriveRow {
 };
 
 struct ImplicitDriveState {
-	Eigen::VectorXf velocityBeforeDrive;
 	std::vector<ImplicitDriveRow> rows;
 };
 
@@ -105,13 +77,6 @@ inline ImplicitDriveCoefficients computeImplicitDriveCoefficients(float stiffnes
 inline ImplicitDriveState prepareImplicitDrive(
 	Articulation& articulation, float dt, const ABAScratch& scratch) {
 	ImplicitDriveState state;
-	state.velocityBeforeDrive = Eigen::VectorXf::Zero(articulation.dofCount());
-	for (const Link& link : articulation.links) {
-		const Joint& joint = link.joint;
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			state.velocityBeforeDrive(joint.dofOffset + localDof) = joint.qd[localDof];
-		}
-	}
 	if (dt <= 0.0f) {
 		return state;
 	}
@@ -152,11 +117,6 @@ inline ImplicitDriveState prepareImplicitDrive(
 	return state;
 }
 
-inline ImplicitDriveState prepareImplicitDrive(Articulation& articulation, float dt) {
-	const ABAScratch scratch = prepareABAScratch(articulation);
-	return prepareImplicitDrive(articulation, dt, scratch);
-}
-
 inline void solveImplicitDriveIteration(Articulation& articulation, ImplicitDriveState& state) {
 	for (ImplicitDriveRow& row : state.rows) {
 		const float velocity = jointAxisRelativeVelocity(articulation, row.linkId, row.axisInChild);
@@ -169,32 +129,4 @@ inline void solveImplicitDriveIteration(Articulation& articulation, ImplicitDriv
 
 		applyJointConstraintImpulse(articulation, row.jointDeltaVelocityPerImpulse, deltaImpulse);
 	}
-}
-
-inline void finishImplicitDrive(
-	Articulation& articulation, const ImplicitDriveState& state, float dt) {
-	if (dt <= 0.0f || state.velocityBeforeDrive.size() != articulation.dofCount()) {
-		return;
-	}
-	for (Link& link : articulation.links) {
-		Joint& joint = link.joint;
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			const int globalDof = joint.dofOffset + localDof;
-			joint.setAcceleration(localDof,
-				joint.qdd[localDof]
-					+ (joint.qd[localDof] - state.velocityBeforeDrive(globalDof)) / dt);
-		}
-	}
-	articulation.updateKinematics();
-}
-
-inline void solveImplicitDriveVelocities(Articulation& articulation, float dt, int iterations = 4) {
-	if (dt <= 0.0f) {
-		return;
-	}
-	ImplicitDriveState state = prepareImplicitDrive(articulation, dt);
-	for (int iteration = 0; iteration < iterations; ++iteration) {
-		solveImplicitDriveIteration(articulation, state);
-	}
-	finishImplicitDrive(articulation, state, dt);
 }

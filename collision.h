@@ -77,14 +77,6 @@ inline std::array<Vec3, 8> boxWorldCorners(const OrientedBox& box) {
 	return corners;
 }
 
-inline std::array<Vec3, 8> rigidBodyBoxWorldCorners(RigidBody* body) {
-	return boxWorldCorners(makeRigidBodyObb(body));
-}
-
-inline std::array<Vec3, 8> articulationLinkBoxWorldCorners(Articulation* articulation, int linkId) {
-	return boxWorldCorners(makeArticulationLinkObb(articulation, linkId));
-}
-
 inline ContactPoint makeGroundContact(
 	const ContactBody& body, const Vec3& pointWorld, float penetration) {
 	// Ground is the fixed z = 0 plane; +Z is the separating normal.
@@ -101,7 +93,7 @@ inline ContactPoint makeGroundContact(
 
 inline int generateBoxGroundContacts(RigidBody* box, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
-	const std::array<Vec3, 8> corners = rigidBodyBoxWorldCorners(box);
+	const std::array<Vec3, 8> corners = boxWorldCorners(makeRigidBodyObb(box));
 
 	// Emit one row per penetrating corner. This is simple but gives the solver a
 	// usable support patch for boxes resting on the plane.
@@ -119,7 +111,8 @@ inline int generateBoxGroundContacts(RigidBody* box, std::vector<ContactPoint>& 
 inline int generateArticulationLinkGroundContacts(
 	Articulation* articulation, int linkId, std::vector<ContactPoint>& contacts) {
 	int numAdded = 0;
-	const std::array<Vec3, 8> corners = articulationLinkBoxWorldCorners(articulation, linkId);
+	const std::array<Vec3, 8> corners =
+		boxWorldCorners(makeArticulationLinkObb(articulation, linkId));
 
 	for (const Vec3& corner : corners) {
 		const float depth = -corner.z();
@@ -130,18 +123,6 @@ inline int generateArticulationLinkGroundContacts(
 		}
 	}
 
-	return numAdded;
-}
-
-inline int generateAbaGroundContacts(
-	Articulation* articulation, std::vector<ContactPoint>& contacts) {
-	int numAdded = 0;
-	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
-		if (articulation->links[linkId].isVirtual) {
-			continue;
-		}
-		numAdded += generateArticulationLinkGroundContacts(articulation, linkId, contacts);
-	}
 	return numAdded;
 }
 
@@ -459,18 +440,6 @@ inline int generateArticulationLinkBoxContacts(
 	Articulation* articulation, int linkId, RigidBody* box, std::vector<ContactPoint>& contacts) {
 	return generateObbContacts(
 		makeArticulationLinkObb(articulation, linkId), makeRigidBodyObb(box), contacts);
-}
-
-inline int generateAbaBoxContacts(
-	Articulation* articulation, RigidBody* box, std::vector<ContactPoint>& contacts) {
-	int numAdded = 0;
-	for (int linkId = 0; linkId < articulation->linkCount(); ++linkId) {
-		if (articulation->links[linkId].isVirtual) {
-			continue;
-		}
-		numAdded += generateArticulationLinkBoxContacts(articulation, linkId, box, contacts);
-	}
-	return numAdded;
 }
 
 inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulation,

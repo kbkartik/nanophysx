@@ -71,24 +71,6 @@ inline Vec3 transformPoint(const Transform3& t, const Vec3& x) {
 	return t.p + rotate(t.q, x);
 }
 
-inline Vec3 transformVector(const Transform3& t, const Vec3& v) {
-	return rotate(t.q, v);
-}
-
-inline Transform3 compose(const Transform3& a, const Transform3& b) {
-	Transform3 out;
-	out.q = (a.q * b.q).normalized();
-	out.p = transformPoint(a, b.p);
-	return out;
-}
-
-inline Transform3 inverseOf(const Transform3& t) {
-	Transform3 out;
-	out.q = t.q.conjugate().normalized();
-	out.p = rotate(out.q, -t.p);
-	return out;
-}
-
 inline Mat3 skew(const Vec3& v) {
 	Mat3 s = Mat3::Zero();
 	s(0, 1) = -v.z();
