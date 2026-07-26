@@ -60,37 +60,37 @@ struct Joint {
 	int parentLink = -1;
 	int childLink = -1;
 
-	// Joint-frame geometry. These are the conventional e and d vectors.
+	// Joint-frame geometry, units: m. These are the conventional e and d vectors.
 	Vec3 parentComToJoint = Vec3::Zero();  // e: parent COM -> joint, in parent frame.
 	Vec3 jointToChildCom = Vec3::Zero();   // d: joint -> child COM, in child frame.
 	Quat restRotationParentToChild = Quat::Identity();
 	Vec3 axis = Vec3(1.0f, 0.0f, 0.0f);
 
-	// Generalized position. Revolute joints use q[0]; spherical joints use qQuat.
+	// Generalized state units: q rad, qd rad/s, qdd rad/s^2, tau N*m.
+	// Revolute joints use q[0]; spherical joints use qQuat.
 	Quat qQuat = Quat::Identity();
 	std::array<float, MaxJointDofs> q = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> qd = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> qdd = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> tau = {0.0f, 0.0f, 0.0f};
 
-	// Drive and limit configuration. Spherical targetQ is a local rotation vector.
+	// Drive/limit units: targetQ and limits rad, targetQd rad/s,
+	// kp N*m/rad, kd N*m*s/rad, and driveMaxForce N*m.
+	// Spherical targetQ is a local rotation vector.
 	std::array<float, MaxJointDofs> targetQ = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> targetQd = {0.0f, 0.0f, 0.0f};
-	std::array<float, MaxJointDofs> kp = {DEFAULT_JOINT_KP, DEFAULT_JOINT_KP, DEFAULT_JOINT_KP};
-	std::array<float, MaxJointDofs> kd = {DEFAULT_JOINT_KD, DEFAULT_JOINT_KD, DEFAULT_JOINT_KD};
-	std::array<float, MaxJointDofs> driveMaxForce = {
-		DEFAULT_MAX_DRIVE_FORCE, DEFAULT_MAX_DRIVE_FORCE, DEFAULT_MAX_DRIVE_FORCE};
-	std::array<float, MaxJointDofs> limitLower = {
-		DEFAULT_JOINT_LIMIT_LOWER, DEFAULT_JOINT_LIMIT_LOWER, DEFAULT_JOINT_LIMIT_LOWER};
-	std::array<float, MaxJointDofs> limitUpper = {
-		DEFAULT_JOINT_LIMIT_UPPER, DEFAULT_JOINT_LIMIT_UPPER, DEFAULT_JOINT_LIMIT_UPPER};
-	std::array<bool, MaxJointDofs> limitsEnabled = {true, true, true};
-	std::array<bool, MaxJointDofs> motorEnabled = {true, true, true};
+	std::array<float, MaxJointDofs> kp = {};
+	std::array<float, MaxJointDofs> kd = {};
+	std::array<float, MaxJointDofs> driveMaxForce = {};
+	std::array<float, MaxJointDofs> limitLower = {};
+	std::array<float, MaxJointDofs> limitUpper = {};
+	std::array<bool, MaxJointDofs> limitsEnabled = {false, false, false};
+	std::array<bool, MaxJointDofs> motorEnabled = {false, false, false};
 	std::array<bool, MaxJointDofs> dofLocked = {false, false, false};
 
 	// Current parent-to-child spatial transform data, refreshed by updateKinematics().
 	Quat rotationParentToChild = Quat::Identity();
-	Vec3 parentComToChildComInChild = Vec3::Zero();
+	Vec3 parentComToChildComInChild = Vec3::Zero();	 // units: m
 
 	int dofCount() const {
 		return type == JointType::Revolute ? 1 : 3;

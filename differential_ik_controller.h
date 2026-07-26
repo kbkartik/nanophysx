@@ -9,29 +9,27 @@
 
 struct DifferentialIkPointTarget {
 	int linkId = -1;
-	Vec3 pointInLink = Vec3::Zero();
-	Vec3 targetPositionWorld = Vec3::Zero();
+	Vec3 pointInLink = Vec3::Zero();		  // units: m
+	Vec3 targetPositionWorld = Vec3::Zero();  // units: m
 };
 
 struct DifferentialIkSettings {
-	float positionGain = 1.0f;
-	float damping = 1.0e-4f;
-	float targetIntegrationDt = 1.0f;
-	float maxJointVelocity = 0.0f;
-	bool gravityCompensation = false;
-	Vec3 gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION);
+	float positionGain = DIK_POSITION_GAIN;	 // units: 1/s
+	float damping = DIK_DAMPING;  // units: m^2/rad^2
+	float targetIntegrationDt = DIK_TARGET_INTEGRATION_DT;	// units: s
+	float maxJointVelocity = DIK_MAX_JOINT_VELOCITY;		// units: rad/s
+	bool gravityCompensation = DIK_GRAVITY_COMPENSATION_ENABLED;
+	Vec3 gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION);	  // units: m/s^2
 };
 
 inline Eigen::VectorXf updateDifferentialIkDriveTargets(Articulation& articulation,
 	const std::vector<DifferentialIkPointTarget>& targets,
 	const DifferentialIkSettings& settings = {}) {
 	const int dofCount = articulation.dofCount();
-	Eigen::VectorXf jointVelocities = Eigen::VectorXf::Zero(dofCount);
 	if (targets.empty() || dofCount == 0) {
-		return jointVelocities;
+		return Eigen::VectorXf::Zero(dofCount);
 	}
 
-	articulation.updateKinematics();
 	if (settings.gravityCompensation) {
 		const Eigen::VectorXf gravityForces =
 			computeGravityCompensationForces(articulation, settings.gravity);
@@ -76,7 +74,8 @@ inline Eigen::VectorXf updateDifferentialIkDriveTargets(Articulation& articulati
 
 	const Eigen::MatrixXf system = jacobian * jacobian.transpose()
 		+ settings.damping * Eigen::MatrixXf::Identity(error.size(), error.size());
-	jointVelocities = jacobian.transpose() * system.ldlt().solve(settings.positionGain * error);
+	Eigen::VectorXf jointVelocities =
+		jacobian.transpose() * system.ldlt().solve(settings.positionGain * error);
 
 	if (settings.maxJointVelocity > 0.0f) {
 		const float maximumVelocity = jointVelocities.cwiseAbs().maxCoeff();
@@ -92,22 +91,18 @@ inline Eigen::VectorXf updateDifferentialIkDriveTargets(Articulation& articulati
 			if (!controlledDofs[globalDof]) {
 				continue;
 			}
-			const float unclampedTargetPosition =
+			float targetPosition =
 				joint.q[0] + jointVelocities(globalDof) * settings.targetIntegrationDt;
-			float targetPosition = unclampedTargetPosition;
-			float targetVelocity = jointVelocities(globalDof);
 			if (joint.limitsEnabled[0]) {
 				targetPosition =
 					std::clamp(targetPosition, joint.limitLower[0], joint.limitUpper[0]);
-				if (targetPosition != unclampedTargetPosition) {
-					targetVelocity = 0.0f;
-				}
 			}
 			joint.targetQ[0] = targetPosition;
-			joint.targetQd[0] = targetVelocity;
+			joint.targetQd[0] = 0.0f;
 			continue;
 		}
 
+		// Collect velocities only for spherical DOFs that affect a requested target.
 		bool controlsJoint = false;
 		JointVector targetVelocity = JointVector::Zero();
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
@@ -132,16 +127,12 @@ inline Eigen::VectorXf updateDifferentialIkDriveTargets(Articulation& articulati
 				continue;
 			}
 			if (joint.limitsEnabled[localDof]) {
-				const float unclampedTargetPosition = targetPosition(localDof);
-				targetPosition(localDof) = std::clamp(unclampedTargetPosition,
+				targetPosition(localDof) = std::clamp(targetPosition(localDof),
 					joint.limitLower[localDof],
 					joint.limitUpper[localDof]);
-				if (targetPosition(localDof) != unclampedTargetPosition) {
-					targetVelocity(localDof) = 0.0f;
-				}
 			}
 			joint.targetQ[localDof] = targetPosition(localDof);
-			joint.targetQd[localDof] = targetVelocity(localDof);
+			joint.targetQd[localDof] = 0.0f;
 		}
 	}
 

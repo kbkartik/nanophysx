@@ -4,7 +4,7 @@
 // distance m, mass kg, time s, angle rad, force N, torque N*m, and impulse N*s.
 // Canonical NanoSim application cadence. Tests exercise these production values.
 // Physics and low-level controller substep
-static constexpr float PHYSICS_DT = 0.001f;
+static constexpr float PHYSICS_DT = 0.002f;
 // One policy action is held across this many controller and physics substeps.
 static constexpr int ENVIRONMENT_DECIMATION = 10;
 static constexpr float ENVIRONMENT_DT = PHYSICS_DT * ENVIRONMENT_DECIMATION;
@@ -44,11 +44,30 @@ static constexpr float MIN_MATRIX_DETERMINANT = 1.0e-12f;
 static constexpr float MIN_ROTATION_VECTOR_ANGLE = 1.0e-8f;
 static constexpr float FRICTION_PATCH_POSITION_EPSILON = 1.0e-5f;
 
-// Default body and joint properties
-static constexpr float DEFAULT_BODY_MASS = 1.0f;
-static constexpr float DEFAULT_BODY_HALF_EXTENT = 0.5f;
-static constexpr float DEFAULT_JOINT_KP = 18.0f;
-static constexpr float DEFAULT_JOINT_KD = 3.5f;
-static constexpr float DEFAULT_MAX_DRIVE_FORCE = 40.0f;
-static constexpr float DEFAULT_JOINT_LIMIT_LOWER = -1.0f;
-static constexpr float DEFAULT_JOINT_LIMIT_UPPER = 1.0f;
+// Differential IK
+static constexpr float DIK_POSITION_GAIN = 1.0f;
+static constexpr float DIK_DAMPING = 1.0e-4f;  // units: m^2/rad^2
+static constexpr float DIK_TARGET_INTEGRATION_DT = 1.0f;
+static constexpr float DIK_MAX_JOINT_VELOCITY = 0.0f;
+static constexpr bool DIK_GRAVITY_COMPENSATION_ENABLED = true;
+
+// Operational space control
+// The controller divides this value by the physics timestep before forming the
+// desired twist.  Keep it timestep-scaled so a centimetre-scale position error
+// produces a reachable velocity rather than saturating every joint torque.
+static constexpr float OSC_POSITION_ERROR_TO_TWIST_GAIN = 0.001f;
+static constexpr float OSC_ORIENTATION_ERROR_TO_TWIST_GAIN = 0.001f;
+static constexpr float OSC_TARGET_INTEGRATION_DT = PHYSICS_DT;
+// Critically damped task-space motion (2 * sqrt(25) = 10) for a deliberate,
+// non-impulsive fingertip approach.
+static constexpr float OSC_POSITION_GAIN = 25.0f;
+static constexpr float OSC_POSITION_DAMPING = 10.0f;
+static constexpr float OSC_ORIENTATION_GAIN = 50.0f;
+static constexpr float OSC_ORIENTATION_DAMPING = 14.142136f;
+static constexpr float OSC_PSEUDOINVERSE_THRESHOLD = 1.0e-4f;
+static constexpr bool OSC_NULLSPACE_ENABLED = false;
+static constexpr float OSC_NULLSPACE_GAIN = 0.03f;
+static constexpr float OSC_NULLSPACE_DAMPING = 0.006f;
+// Match the hand's OSC-safe effort limit so the thumb can overcome gravity and
+// track alongside the stronger index branch.
+static constexpr float OSC_MAX_JOINT_TORQUE = 0.05f;

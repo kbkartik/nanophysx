@@ -9,27 +9,27 @@
 
 struct OperationalSpaceTarget {
 	int linkId = -1;
-	Vec3 pointInLink = Vec3::Zero();
-	Vec3 targetPositionWorld = Vec3::Zero();
+	Vec3 pointInLink = Vec3::Zero();		  // units: m
+	Vec3 targetPositionWorld = Vec3::Zero();  // units: m
 	Quat targetOrientationWorld = Quat::Identity();
 	bool trackOrientation = false;
 };
 
 struct OperationalSpaceSettings {
-	float positionErrorToTwistGain = 0.95f;
-	float orientationErrorToTwistGain = 0.95f;
-	float targetIntegrationDt = 1.0f;
-	float positionGain = 100.0f;
-	float positionDamping = 20.0f;
-	float orientationGain = 50.0f;
-	float orientationDamping = 14.142136f;
-	float pseudoinverseThreshold = 1.0e-4f;
-	bool enableNullspace = false;
-	Eigen::VectorXf homePosition;
-	float nullspaceGain = 50.0f;
-	float nullspaceDamping = 14.142136f;
-	float maxJointTorque = 0.02f;
-	Vec3 gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION);
+	float positionErrorToTwistGain = OSC_POSITION_ERROR_TO_TWIST_GAIN;
+	float orientationErrorToTwistGain = OSC_ORIENTATION_ERROR_TO_TWIST_GAIN;
+	float targetIntegrationDt = OSC_TARGET_INTEGRATION_DT;	// units: s
+	float positionGain = OSC_POSITION_GAIN;
+	float positionDamping = OSC_POSITION_DAMPING;
+	float orientationGain = OSC_ORIENTATION_GAIN;
+	float orientationDamping = OSC_ORIENTATION_DAMPING;
+	float pseudoinverseThreshold = OSC_PSEUDOINVERSE_THRESHOLD;
+	bool enableNullspace = OSC_NULLSPACE_ENABLED;
+	Eigen::VectorXf homePosition;  // units: rad
+	float nullspaceGain = OSC_NULLSPACE_GAIN;
+	float nullspaceDamping = OSC_NULLSPACE_DAMPING;
+	float maxJointTorque = OSC_MAX_JOINT_TORQUE;			// units: N*m
+	Vec3 gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION);	// units: m/s^2
 };
 
 inline std::vector<int> operationalSpaceTaskOffsets(
@@ -282,11 +282,4 @@ inline Eigen::VectorXf computeOperationalSpaceTorques(Articulation& articulation
 			std::clamp(activeTorques(activeDof), -settings.maxJointTorque, settings.maxJointTorque);
 	}
 	return torques;
-}
-
-inline Eigen::VectorXf computeOperationalSpaceTorques(Articulation& articulation,
-	const OperationalSpaceTarget& target,
-	const OperationalSpaceSettings& settings = {}) {
-	return computeOperationalSpaceTorques(
-		articulation, std::vector<OperationalSpaceTarget>{target}, settings);
 }
