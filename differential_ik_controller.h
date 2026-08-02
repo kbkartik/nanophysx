@@ -14,12 +14,12 @@ struct DifferentialIkPointTarget {
 };
 
 struct DifferentialIkSettings {
-	float positionGain = DIK_POSITION_GAIN;	 // units: 1/s
-	float damping = DIK_DAMPING;  // units: m^2/rad^2
+	float positionGain = DIK_POSITION_GAIN;					// units: 1/s
+	float damping = DIK_DAMPING;							// units: m^2/rad^2
 	float targetIntegrationDt = DIK_TARGET_INTEGRATION_DT;	// units: s
 	float maxJointVelocity = DIK_MAX_JOINT_VELOCITY;		// units: rad/s
 	bool gravityCompensation = DIK_GRAVITY_COMPENSATION_ENABLED;
-	Vec3 gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION);	  // units: m/s^2
+	Vec3 gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION);	// units: m/s^2
 };
 
 inline Eigen::VectorXf updateDifferentialIkDriveTargets(Articulation& articulation,

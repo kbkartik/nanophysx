@@ -43,15 +43,14 @@ static constexpr float THUMB_PROXIMAL_HALF_DEPTH = 0.0055f;
 static constexpr float THUMB_DISTAL_HALF_WIDTH = 0.0045f;
 static constexpr float THUMB_DISTAL_HALF_DEPTH = 0.005f;
 
-// Actuation. Units: kp N*m/rad, kd N*m*s/rad, maximum drive force N*m.
-static constexpr float HAND_THUMB_DRIVE_KP = 0.4f;
-static constexpr float HAND_THUMB_DRIVE_KD = 0.01f;
-static constexpr float HAND_THUMB_MAX_DRIVE_FORCE = 0.16f;
-static constexpr float HAND_INDEX_DRIVE_KP = 0.96f;
-static constexpr float HAND_INDEX_DRIVE_KD = 0.024f;
-static constexpr float HAND_INDEX_MAX_DRIVE_FORCE = 0.64f;
-static constexpr float HAND_THUMB_DISTAL_DRIVE_KP = 0.64f;
-static constexpr float HAND_THUMB_DISTAL_MAX_DRIVE_FORCE = 0.32f;
+// Canonical optimistic actuation for learning, not a sim-to-real specification.
+// The implicit drive is deliberately strong but damped enough that a full-range
+// target step stays below the joint-speed ceiling at the production timestep.
+// Units: kp N*m/rad, kd N*m*s/rad, drive force N*m, velocity rad/s.
+static constexpr float HAND_DRIVE_KP = 30.0f;
+static constexpr float HAND_DRIVE_KD = 2.5f;
+static constexpr float HAND_MAX_DRIVE_FORCE = 2.0f;
+static constexpr float HAND_MAX_JOINT_VELOCITY = 12.0f;
 
 constexpr float handDegreesToRadians(float degrees) {
 	return degrees * 0.01745329251994329577f;
@@ -125,13 +124,13 @@ inline Link makeVirtualHandLink() {
 	return link;
 }
 
-inline void configureHandDof(
-	Joint& joint, int localDof, float lower, float upper, float kp, float kd, float maxDriveForce) {
+inline void configureHandDof(Joint& joint, int localDof, float lower, float upper) {
 	joint.limitLower[localDof] = lower;
 	joint.limitUpper[localDof] = upper;
-	joint.kp[localDof] = kp;
-	joint.kd[localDof] = kd;
-	joint.driveMaxForce[localDof] = maxDriveForce;
+	joint.kp[localDof] = HAND_DRIVE_KP;
+	joint.kd[localDof] = HAND_DRIVE_KD;
+	joint.driveMaxForce[localDof] = HAND_MAX_DRIVE_FORCE;
+	joint.maxJointVelocity[localDof] = HAND_MAX_JOINT_VELOCITY;
 	joint.limitsEnabled[localDof] = true;
 	joint.motorEnabled[localDof] = true;
 	joint.setDofLocked(localDof, false);
@@ -141,12 +140,9 @@ inline Joint makeHandRevoluteJoint(const Vec3& axis,
 	const Vec3& parentComToJoint,
 	const Vec3& jointToChildCom,
 	float lower,
-	float upper,
-	float kp,
-	float kd,
-	float maxDriveForce) {
+	float upper) {
 	Joint joint = makeRevoluteJoint(axis, parentComToJoint, jointToChildCom);
-	configureHandDof(joint, 0, lower, upper, kp, kd, maxDriveForce);
+	configureHandDof(joint, 0, lower, upper);
 	return joint;
 }
 
@@ -166,10 +162,7 @@ inline ArticulationTree makeRightHandTree() {
 			indexMiddleHalfDown,
 			indexDistalHalfDown,
 			INDEX_DIP_FLEXION_LOWER,
-			INDEX_DIP_FLEXION_UPPER,
-			HAND_INDEX_DRIVE_KP,
-			HAND_INDEX_DRIVE_KD,
-			HAND_INDEX_MAX_DRIVE_FORCE),
+			INDEX_DIP_FLEXION_UPPER),
 		{}};
 	// Index PIP joint.
 	TreeLink indexMiddle{makeHandLink(INDEX_MIDDLE_MASS,
@@ -180,10 +173,7 @@ inline ArticulationTree makeRightHandTree() {
 			indexProximalHalfDown,
 			indexMiddleHalfDown,
 			INDEX_PIP_FLEXION_LOWER,
-			INDEX_PIP_FLEXION_UPPER,
-			HAND_INDEX_DRIVE_KP,
-			HAND_INDEX_DRIVE_KD,
-			HAND_INDEX_MAX_DRIVE_FORCE),
+			INDEX_PIP_FLEXION_UPPER),
 		{indexDistal}};
 	// Index MCP flexion joint.
 	TreeLink indexRoot{makeHandLink(INDEX_PROXIMAL_MASS,
@@ -194,10 +184,7 @@ inline ArticulationTree makeRightHandTree() {
 			Vec3::Zero(),
 			indexProximalHalfDown,
 			INDEX_MCP_FLEXION_LOWER,
-			INDEX_MCP_FLEXION_UPPER,
-			HAND_INDEX_DRIVE_KP,
-			HAND_INDEX_DRIVE_KD,
-			HAND_INDEX_MAX_DRIVE_FORCE),
+			INDEX_MCP_FLEXION_UPPER),
 		{indexMiddle}};
 	// Index MCP abduction joint.
 	TreeLink indexRootX{makeVirtualHandLink(),
@@ -205,10 +192,7 @@ inline ArticulationTree makeRightHandTree() {
 			Vec3(HAND_INDEX_BASE_X, 0.0f, HAND_INDEX_BASE_Z_OFFSET),
 			Vec3::Zero(),
 			INDEX_MCP_ABDUCTION_LOWER,
-			INDEX_MCP_ABDUCTION_UPPER,
-			HAND_INDEX_DRIVE_KP,
-			HAND_INDEX_DRIVE_KD,
-			HAND_INDEX_MAX_DRIVE_FORCE),
+			INDEX_MCP_ABDUCTION_UPPER),
 		{indexRoot}};
 
 	const Vec3 thumbMetacarpalHalfDown(0.0f, 0.0f, -0.5f * THUMB_METACARPAL_LENGTH);
@@ -223,10 +207,7 @@ inline ArticulationTree makeRightHandTree() {
 			thumbProximalHalfDown,
 			thumbDistalHalfDown,
 			THUMB_IP_FLEXION_LOWER,
-			THUMB_IP_FLEXION_UPPER,
-			HAND_THUMB_DISTAL_DRIVE_KP,
-			HAND_THUMB_DRIVE_KD,
-			HAND_THUMB_DISTAL_MAX_DRIVE_FORCE),
+			THUMB_IP_FLEXION_UPPER),
 		{}};
 	// Thumb MCP flexion joint.
 	TreeLink thumbProximal{makeHandLink(THUMB_PROXIMAL_MASS,
@@ -237,10 +218,7 @@ inline ArticulationTree makeRightHandTree() {
 			thumbMetacarpalHalfDown,
 			thumbProximalHalfDown,
 			THUMB_MCP_FLEXION_LOWER,
-			THUMB_MCP_FLEXION_UPPER,
-			HAND_THUMB_DRIVE_KP,
-			HAND_THUMB_DRIVE_KD,
-			HAND_THUMB_MAX_DRIVE_FORCE),
+			THUMB_MCP_FLEXION_UPPER),
 		{thumbDistal}};
 	// Thumb CMC flexion joint.
 	TreeLink thumbRoot{makeHandLink(THUMB_METACARPAL_MASS,
@@ -251,10 +229,7 @@ inline ArticulationTree makeRightHandTree() {
 			Vec3::Zero(),
 			thumbMetacarpalHalfDown,
 			THUMB_CMC_FLEXION_LOWER,
-			THUMB_CMC_FLEXION_UPPER,
-			HAND_THUMB_DRIVE_KP,
-			HAND_THUMB_DRIVE_KD,
-			HAND_THUMB_MAX_DRIVE_FORCE),
+			THUMB_CMC_FLEXION_UPPER),
 		{thumbProximal}};
 	// Thumb CMC opposition joint.
 	TreeLink thumbRootX{makeVirtualHandLink(),
@@ -262,10 +237,7 @@ inline ArticulationTree makeRightHandTree() {
 			Vec3(HAND_THUMB_BASE_X, 0.0f, HAND_THUMB_BASE_Z_OFFSET),
 			Vec3::Zero(),
 			THUMB_CMC_OPPOSITION_LOWER,
-			THUMB_CMC_OPPOSITION_UPPER,
-			HAND_THUMB_DRIVE_KP,
-			HAND_THUMB_DRIVE_KD,
-			HAND_THUMB_MAX_DRIVE_FORCE),
+			THUMB_CMC_OPPOSITION_UPPER),
 		{thumbRoot}};
 
 	ArticulationTree tree;
