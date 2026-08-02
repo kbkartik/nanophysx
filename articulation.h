@@ -1,11 +1,9 @@
 #pragma once
 
 #include <Eigen/Dense>
-#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
-#include <limits>
 #include <vector>
 
 #include "rigidbody.h"
@@ -75,13 +73,15 @@ struct Joint {
 	std::array<float, MaxJointDofs> tau = {0.0f, 0.0f, 0.0f};
 
 	// Drive/limit units: targetQ and limits rad, targetQd rad/s,
-	// kp N*m/rad, kd N*m*s/rad, and driveMaxForce N*m.
+	// kp N*m/rad, kd N*m*s/rad, driveMaxForce N*m, and maxJointVelocity rad/s.
 	// Spherical targetQ is a local rotation vector.
 	std::array<float, MaxJointDofs> targetQ = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> targetQd = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> kp = {};
 	std::array<float, MaxJointDofs> kd = {};
 	std::array<float, MaxJointDofs> driveMaxForce = {};
+	std::array<float, MaxJointDofs> maxJointVelocity = {
+		DEFAULT_MAX_JOINT_VELOCITY, DEFAULT_MAX_JOINT_VELOCITY, DEFAULT_MAX_JOINT_VELOCITY};
 	std::array<float, MaxJointDofs> limitLower = {};
 	std::array<float, MaxJointDofs> limitUpper = {};
 	std::array<bool, MaxJointDofs> limitsEnabled = {false, false, false};

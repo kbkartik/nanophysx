@@ -6,11 +6,12 @@
 #include "contact_resolution.h"
 #include "joint_drive.h"
 #include "joint_limit.h"
+#include "joint_velocity_limit.h"
 
 /*
 PGS solves one constraint row at a time and immediately exposes each velocity
 change to the rows that follow. Contact normals, friction anchors, joint drives,
-and joint limits therefore share the same iteration loop.
+and joint position/velocity limits therefore share the same iteration loop.
 */
 
 struct PGSSolverSettings {
@@ -25,6 +26,7 @@ struct PGSSolveState {
 	std::vector<FrictionAnchorSolverRow> frictionRows;
 	ImplicitDriveState jointDrives;
 	JointLimitState jointLimits;
+	JointVelocityLimitState jointVelocityLimits;
 	Eigen::VectorXf velocityBeforeConstraints;
 };
 
@@ -86,6 +88,7 @@ inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
 	const ABAScratch scratch = prepareABAScratch(articulation);
 	state.jointDrives = prepareImplicitDrive(articulation, dt, scratch);
 	state.jointLimits = prepareJointLimits(articulation, scratch);
+	state.jointVelocityLimits = prepareJointVelocityLimits(articulation, scratch);
 	state.frictionRows = prepareContactSolve(manifolds, contacts, dt, settings);
 	return state;
 }
@@ -101,6 +104,7 @@ inline void solvePGSIteration(ContactManifoldCache& manifolds,
 	solveImplicitDriveIteration(articulation, state.jointDrives);
 	solveJointLimitIteration(
 		articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
+	solveJointVelocityLimitIteration(articulation, state.jointVelocityLimits);
 }
 
 inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, PGSSolveState& state) {
@@ -164,7 +168,7 @@ inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 	float dt,
 	const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION),
 	const PGSSolverSettings& settings = {}) {
-	articulation.updateKinematics();
+	preScaleJointVelocitiesToLimits(articulation);
 	box.updateDerivedQuantities();
 
 	box.applyForce(box.properties.mass * gravity);

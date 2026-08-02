@@ -22,6 +22,7 @@ static constexpr int SOLVER_POSITION_ITERATIONS = 50;
 static constexpr int SOLVER_VELOCITY_ITERATIONS = 1;
 static constexpr float MAX_CONTACT_IMPULSE = 500.0f;
 static constexpr float JOINT_LIMIT_ERP = 0.8f;
+static constexpr float DEFAULT_MAX_JOINT_VELOCITY = 100.0f;
 
 // Contact manifold persistence
 static constexpr float CONTACT_MATCH_DISTANCE = 0.002f;
