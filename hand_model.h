@@ -92,6 +92,7 @@ constexpr int HAND_THUMB_ROOT_Y_DOF = 5;
 constexpr int HAND_THUMB_PROXIMAL_DOF = 6;
 constexpr int HAND_THUMB_DISTAL_DOF = 7;
 
+// Canonical active DOF order used by state, action, and metadata arrays.
 static constexpr std::array<const char*, HandDofSlots> HAND_DOF_NAMES = {"index_mcp_abduction",
 	"index_mcp_flexion",
 	"index_pip_flexion",
@@ -100,6 +101,10 @@ static constexpr std::array<const char*, HandDofSlots> HAND_DOF_NAMES = {"index_
 	"thumb_cmc_flexion",
 	"thumb_mcp_flexion",
 	"thumb_ip_flexion"};
+static constexpr std::array<float, HandDofSlots> HAND_DEFAULT_JOINT_POSITIONS = {
+	0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static constexpr std::array<float, HandDofSlots> HAND_DEFAULT_JOINT_VELOCITIES = {
+	0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
 constexpr int HAND_INDEX_ROOT_LINK = 1;
 constexpr int HAND_INDEX_MIDDLE_LINK = 2;
@@ -249,15 +254,17 @@ inline Articulation makeRightHand() {
 	Articulation hand;
 	hand.basePoseWorld.p = Vec3(0.0f, 0.0f, HAND_BASE_HEIGHT);
 	hand.addTree(makeRightHandTree());
+	assert(activeDofCount(hand) == HandDofSlots);
+	const Eigen::Map<const Eigen::VectorXf> defaultPositions(
+		HAND_DEFAULT_JOINT_POSITIONS.data(), HandDofSlots);
+	const Eigen::Map<const Eigen::VectorXf> defaultVelocities(
+		HAND_DEFAULT_JOINT_VELOCITIES.data(), HandDofSlots);
+	setActiveJointState(hand, defaultPositions, defaultVelocities);
+	setActiveDriveTargets(hand, defaultPositions, defaultVelocities);
 	hand.updateKinematics();
 	return hand;
 }
 
 inline Eigen::VectorXf handJointPositions(const Articulation& hand) {
-	Eigen::VectorXf positions = Eigen::VectorXf::Zero(hand.dofCount());
-	for (int jointId = 0; jointId < hand.jointCount(); ++jointId) {
-		const Joint& joint = hand.links[jointId].joint;
-		positions(joint.dofOffset) = joint.q[0];
-	}
-	return positions;
+	return activeJointState(hand).positions;
 }

@@ -15,6 +15,9 @@ inline RigidBody makeCubeModel() {
 	RigidBody cube;
 	cube.properties = makeBoxBodyProperties(CUBE_MASS, Vec3::Constant(CUBE_HALF_EXTENT));
 	cube.position = Vec3(CUBE_NOMINAL_POSITION_X, CUBE_NOMINAL_POSITION_Y, CUBE_NOMINAL_POSITION_Z);
+	cube.orientation = Quat::Identity();
+	cube.linearMomentum = Vec3::Zero();
+	cube.angularMomentum = Vec3::Zero();
 	cube.updateDerivedQuantities();
 	return cube;
 }
