@@ -334,8 +334,9 @@ inline void applyContactImpulse(ContactPoint& contact, const Vec3& impulseWorld)
 inline void prepareContactPoints(std::vector<ContactPoint>& contacts,
 	float dt,
 	float baumgarte = BAUMGARTE,
-	float penetrationSlop = PENETRATION_SLOP) {
+	float penetrationSlop = PENETRATION_SLOP,
+	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD) {
 	for (ContactPoint& contact : contacts) {
-		prepareContactPoint(contact, dt, baumgarte, penetrationSlop);
+		prepareContactPoint(contact, dt, baumgarte, penetrationSlop, restitutionVelocityThreshold);
 	}
 }

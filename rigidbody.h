@@ -94,7 +94,8 @@ struct RigidBody {
 		updateVelocities();
 	}
 
-	void integrateVelocities(float dt) {
+	void integrateVelocities(
+		float dt, float momentumDampingRate = RIGID_BODY_MOMENTUM_DAMPING_RATE) {
 		if (inverseMass == 0.0f)
 			return;
 
@@ -102,7 +103,7 @@ struct RigidBody {
 		angularMomentum += torqueAccum * dt;
 
 		// Mild timestep-independent momentum damping limits long-term numerical drift.
-		const float damping = std::exp(-RIGID_BODY_MOMENTUM_DAMPING_RATE * dt);
+		const float damping = std::exp(-momentumDampingRate * dt);
 		linearMomentum *= damping;
 		angularMomentum *= damping;
 

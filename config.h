@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Eigen/Core>
+
 // Internal units unless stated otherwise:
 // distance m, mass kg, time s, angle rad, force N, torque N*m, and impulse N*s.
 // Canonical NanoSim application cadence. Tests exercise these production values.
@@ -7,7 +9,6 @@
 static constexpr float PHYSICS_DT = 0.002f;
 // One policy action is held across this many controller and physics substeps.
 static constexpr int ENVIRONMENT_DECIMATION = 10;
-static constexpr float ENVIRONMENT_DT = PHYSICS_DT * ENVIRONMENT_DECIMATION;
 static constexpr float GRAVITY_ACCELERATION = -9.81f;
 static constexpr float RIGID_BODY_MOMENTUM_DAMPING_RATE = 0.1f;
 
@@ -34,6 +35,58 @@ static constexpr float FRICTION_PATCH_MIN_NORMAL_DOT = 0.999f;
 static constexpr float CONTACT_WARM_START_FACTOR = 0.85f;
 static constexpr float FRICTION_ANCHOR_BIAS_FACTOR = 1.0f;
 static constexpr int MAX_POINTS_PER_CONTACT_MANIFOLD = 4;
+
+// Values consumed together by one PGS solve.
+struct PGSSolverSettings {
+	int positionIterations = SOLVER_POSITION_ITERATIONS;
+	int velocityIterations = SOLVER_VELOCITY_ITERATIONS;
+	float contactBaumgarte = BAUMGARTE;
+	float contactPenetrationSlop = PENETRATION_SLOP;
+	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD;
+	float jointLimitErp = JOINT_LIMIT_ERP;
+};
+
+// Values controlling contact persistence between physics steps.
+struct ContactManifoldSettings {
+	float matchDistance = CONTACT_MATCH_DISTANCE;
+	float breakingThreshold = CONTACT_BREAKING_THRESHOLD;
+	float minNormalDot = CONTACT_MIN_NORMAL_DOT;
+	float minFrictionPatchNormalDot = FRICTION_PATCH_MIN_NORMAL_DOT;
+	float warmStartFactor = CONTACT_WARM_START_FACTOR;
+	float frictionAnchorBiasFactor = FRICTION_ANCHOR_BIAS_FACTOR;
+	int maxPointsPerManifold = MAX_POINTS_PER_CONTACT_MANIFOLD;
+};
+
+struct ContactPairProperties {
+	float staticFriction = STATIC_FRICTION;
+	float dynamicFriction = DYNAMIC_FRICTION;
+	float restitution = RESTITUTION;
+	float maxNormalImpulse = MAX_CONTACT_IMPULSE;
+};
+
+struct ContactPairSettings {
+	// Explicit v1 pair values. Impulse caps are units N*s per contact point.
+	ContactPairProperties handCube = {0.6f, 0.45f, 0.3f, 0.15f};
+	ContactPairProperties cubeGround = {0.6f, 0.45f, 0.3f, 0.15f};
+	ContactPairProperties handGround = {0.6f, 0.45f, 0.3f, 0.15f};
+	ContactPairProperties handSelf = {0.6f, 0.45f, 0.3f, 0.15f};
+};
+
+// Complete runtime physics cadence and solver configuration for one simulation.
+// Task geometry, actuator properties, rewards, and reset ranges are owned elsewhere.
+struct SimulationSettings {
+	float physicsDt = PHYSICS_DT;
+	int environmentDecimation = ENVIRONMENT_DECIMATION;
+	Eigen::Vector3f gravity = Eigen::Vector3f(0.0f, 0.0f, GRAVITY_ACCELERATION);
+	float rigidBodyMomentumDampingRate = RIGID_BODY_MOMENTUM_DAMPING_RATE;
+	PGSSolverSettings pgs;
+	ContactManifoldSettings contactManifold;
+	ContactPairSettings contactPairs;
+
+	float environmentDt() const {
+		return physicsDt * static_cast<float>(environmentDecimation);
+	}
+};
 
 // Collision and solver numerical tolerances
 static constexpr float POINT_INSIDE_OBB_TOLERANCE = 1.0e-4f;

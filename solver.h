@@ -14,14 +14,6 @@ change to the rows that follow. Contact normals, friction anchors, joint drives,
 and joint position/velocity limits therefore share the same iteration loop.
 */
 
-struct PGSSolverSettings {
-	int positionIterations = SOLVER_POSITION_ITERATIONS;
-	int velocityIterations = SOLVER_VELOCITY_ITERATIONS;
-	float contactBaumgarte = BAUMGARTE;
-	float contactPenetrationSlop = PENETRATION_SLOP;
-	float jointLimitErp = JOINT_LIMIT_ERP;
-};
-
 struct PGSSolveState {
 	std::vector<FrictionAnchorSolverRow> frictionRows;
 	ImplicitDriveState jointDrives;
@@ -35,7 +27,11 @@ inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldC
 	float dt,
 	const PGSSolverSettings& settings) {
 	manifolds.updateContacts(contacts);
-	prepareContactPoints(contacts, dt, settings.contactBaumgarte, settings.contactPenetrationSlop);
+	prepareContactPoints(contacts,
+		dt,
+		settings.contactBaumgarte,
+		settings.contactPenetrationSlop,
+		settings.restitutionVelocityThreshold);
 	manifolds.applyNormalWarmStart(contacts);
 
 	std::vector<FrictionAnchorSolverRow> frictionRows =
@@ -165,9 +161,10 @@ inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 	Articulation& articulation,
 	RigidBody& box,
 	std::vector<ContactPoint>& contacts,
-	float dt,
-	const Vec3& gravity = Vec3(0.0f, 0.0f, GRAVITY_ACCELERATION),
-	const PGSSolverSettings& settings = {}) {
+	const SimulationSettings& settings = {}) {
+	const float dt = settings.physicsDt;
+	const Vec3& gravity = settings.gravity;
+	manifolds.settings = settings.contactManifold;
 	preScaleJointVelocitiesToLimits(articulation);
 	box.updateDerivedQuantities();
 
@@ -184,14 +181,14 @@ inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 	const Eigen::VectorXf accelerations =
 		forwardDynamicsABA(articulation, appliedForces, gravity, scratch);
 	articulation.integrateJointVelocities(accelerations, dt);
-	box.integrateVelocities(dt);
+	box.integrateVelocities(dt, settings.rigidBodyMomentumDampingRate);
 	articulation.updateKinematics();
 
 	std::vector<CollisionCandidatePair> candidatePairs;
 	generateArticulationBoxGroundCandidatePairs(&articulation, &box, candidatePairs);
 	contacts.clear();
-	generateCandidatePairContacts(candidatePairs, contacts);
-	solvePGSConstraints(manifolds, contacts, articulation, dt, settings);
+	generateCandidatePairContacts(candidatePairs, contacts, settings.contactPairs);
+	solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs);
 
 	articulation.integrateJointPositions(dt);
 	box.integratePose(dt);
