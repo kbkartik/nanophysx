@@ -389,3 +389,143 @@ struct Articulation {
 		}
 	}
 };
+
+struct ActiveDofProperties {
+	int globalDof = -1;
+	float positionLower = 0.0f;
+	float positionUpper = 0.0f;
+	float maximumVelocity = 0.0f;
+	float driveStiffness = 0.0f;
+	float driveDamping = 0.0f;
+	float maximumDriveEffort = 0.0f;
+	bool positionLimitEnabled = false;
+	bool motorEnabled = false;
+};
+
+struct ActiveJointState {
+	Eigen::VectorXf positions;
+	Eigen::VectorXf velocities;
+	Eigen::VectorXf accelerations;
+	Eigen::VectorXf driveTargetPositions;
+	Eigen::VectorXf driveTargetVelocities;
+};
+
+inline int activeDofCount(const Articulation& articulation) {
+	int count = 0;
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			count += joint.dofLocked[localDof] ? 0 : 1;
+		}
+	}
+	return count;
+}
+
+inline ActiveJointState activeJointState(const Articulation& articulation) {
+	const int count = activeDofCount(articulation);
+	ActiveJointState state;
+	state.positions.resize(count);
+	state.velocities.resize(count);
+	state.accelerations.resize(count);
+	state.driveTargetPositions.resize(count);
+	state.driveTargetVelocities.resize(count);
+
+	int activeDof = 0;
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		const JointVector components = joint.type == JointType::Spherical
+			? articulation.sphericalRotationVectorComponents(joint.childLink, joint.qQuat)
+			: JointVector::Zero();
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			if (joint.dofLocked[localDof]) {
+				continue;
+			}
+			state.positions(activeDof) =
+				joint.type == JointType::Spherical ? components(localDof) : joint.q[localDof];
+			state.velocities(activeDof) = joint.qd[localDof];
+			state.accelerations(activeDof) = joint.qdd[localDof];
+			state.driveTargetPositions(activeDof) = joint.targetQ[localDof];
+			state.driveTargetVelocities(activeDof) = joint.targetQd[localDof];
+			++activeDof;
+		}
+	}
+	return state;
+}
+
+inline std::vector<ActiveDofProperties> activeDofProperties(const Articulation& articulation) {
+	std::vector<ActiveDofProperties> properties;
+	properties.reserve(activeDofCount(articulation));
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			if (joint.dofLocked[localDof]) {
+				continue;
+			}
+			ActiveDofProperties dof;
+			dof.globalDof = joint.dofOffset + localDof;
+			dof.positionLower = joint.limitLower[localDof];
+			dof.positionUpper = joint.limitUpper[localDof];
+			dof.maximumVelocity = joint.maxJointVelocity[localDof];
+			dof.driveStiffness = joint.kp[localDof];
+			dof.driveDamping = joint.kd[localDof];
+			dof.maximumDriveEffort = joint.driveMaxForce[localDof];
+			dof.positionLimitEnabled = joint.limitsEnabled[localDof];
+			dof.motorEnabled = joint.motorEnabled[localDof];
+			properties.push_back(dof);
+		}
+	}
+	return properties;
+}
+
+// State writes do not refresh link poses. Call updateKinematics after a reset write.
+inline void setActiveJointState(Articulation& articulation,
+	const Eigen::Ref<const Eigen::VectorXf>& positions,
+	const Eigen::Ref<const Eigen::VectorXf>& velocities) {
+	assert(positions.size() == activeDofCount(articulation));
+	assert(velocities.size() == activeDofCount(articulation));
+	assert(positions.allFinite());
+	assert(velocities.allFinite());
+	int activeDof = 0;
+	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
+		Joint& joint = articulation.links[linkId].joint;
+		JointVector components = joint.type == JointType::Spherical
+			? articulation.sphericalRotationVectorComponents(linkId, joint.qQuat)
+			: JointVector::Zero();
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			if (joint.dofLocked[localDof]) {
+				continue;
+			}
+			if (joint.type == JointType::Spherical) {
+				components(localDof) = positions(activeDof);
+			} else {
+				joint.q[localDof] = positions(activeDof);
+			}
+			joint.setVelocity(localDof, velocities(activeDof));
+			++activeDof;
+		}
+		if (joint.type == JointType::Spherical) {
+			joint.setOrientation(articulation.sphericalQuatFromComponents(linkId, components));
+		}
+	}
+}
+
+inline void setActiveDriveTargets(Articulation& articulation,
+	const Eigen::Ref<const Eigen::VectorXf>& positions,
+	const Eigen::Ref<const Eigen::VectorXf>& velocities) {
+	assert(positions.size() == activeDofCount(articulation));
+	assert(velocities.size() == activeDofCount(articulation));
+	assert(positions.allFinite());
+	assert(velocities.allFinite());
+	int activeDof = 0;
+	for (Link& link : articulation.links) {
+		Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			if (joint.dofLocked[localDof]) {
+				continue;
+			}
+			joint.targetQ[localDof] = positions(activeDof);
+			joint.targetQd[localDof] = velocities(activeDof);
+			++activeDof;
+		}
+	}
+}
