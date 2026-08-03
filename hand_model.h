@@ -112,10 +112,16 @@ constexpr int HAND_INDEX_DISTAL_LINK = 3;
 constexpr int HAND_THUMB_ROOT_LINK = 5;
 constexpr int HAND_THUMB_PROXIMAL_LINK = 6;
 constexpr int HAND_THUMB_DISTAL_LINK = 7;
+static constexpr std::array<int, 3> HAND_INDEX_PHYSICAL_LINKS = {
+	HAND_INDEX_ROOT_LINK, HAND_INDEX_MIDDLE_LINK, HAND_INDEX_DISTAL_LINK};
+static constexpr std::array<int, 3> HAND_THUMB_PHYSICAL_LINKS = {
+	HAND_THUMB_ROOT_LINK, HAND_THUMB_PROXIMAL_LINK, HAND_THUMB_DISTAL_LINK};
 constexpr int HAND_INDEX_BRANCH_FIRST_LINK = 0;
 constexpr int HAND_INDEX_BRANCH_LAST_LINK = 3;
 constexpr int HAND_THUMB_BRANCH_FIRST_LINK = 4;
 constexpr int HAND_THUMB_BRANCH_LAST_LINK = 7;
+inline const Vec3 HAND_INDEX_TIP_LOCAL_POINT(0.0f, 0.0f, -0.5f * INDEX_DISTAL_LENGTH);
+inline const Vec3 HAND_THUMB_TIP_LOCAL_POINT(0.0f, 0.0f, -0.5f * THUMB_DISTAL_LENGTH);
 
 inline Link makeHandLink(float mass, float length, float halfWidth, float halfDepth) {
 	Link link;
@@ -254,6 +260,11 @@ inline Articulation makeRightHand() {
 	Articulation hand;
 	hand.basePoseWorld.p = Vec3(0.0f, 0.0f, HAND_BASE_HEIGHT);
 	hand.addTree(makeRightHandTree());
+	for (int indexLink : HAND_INDEX_PHYSICAL_LINKS) {
+		for (int thumbLink : HAND_THUMB_PHYSICAL_LINKS) {
+			hand.selfCollisionLinkPairs.push_back({indexLink, thumbLink});
+		}
+	}
 	assert(activeDofCount(hand) == HandDofSlots);
 	const Eigen::Map<const Eigen::VectorXf> defaultPositions(
 		HAND_DEFAULT_JOINT_POSITIONS.data(), HandDofSlots);

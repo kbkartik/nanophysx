@@ -230,6 +230,7 @@ inline bool isSerialTree(const ArticulationTree& tree) {
 struct Articulation {
 	Transform3 basePoseWorld = identityTransform3();
 	std::vector<Link> links;
+	std::vector<std::array<int, 2>> selfCollisionLinkPairs;
 	int totalDofs = 0;
 	bool serialChain = true;
 

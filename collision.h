@@ -465,6 +465,15 @@ inline int generateArticulationLinkBoxContacts(Articulation* articulation,
 		makeArticulationLinkObb(articulation, linkId), makeRigidBodyObb(box), contacts, properties);
 }
 
+inline int generateArticulationSelfCollisionCandidatePairs(
+	Articulation* articulation, std::vector<CollisionCandidatePair>& candidatePairs) {
+	for (const std::array<int, 2>& linkPair : articulation->selfCollisionLinkPairs) {
+		candidatePairs.push_back({makeArticulationLinkContactBody(articulation, linkPair[0]),
+			makeArticulationLinkContactBody(articulation, linkPair[1])});
+	}
+	return static_cast<int>(articulation->selfCollisionLinkPairs.size());
+}
+
 inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulation,
 	RigidBody* box,
 	std::vector<CollisionCandidatePair>& candidatePairs) {
@@ -492,6 +501,8 @@ inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulatio
 		++numAdded;
 	}
 
+	numAdded += generateArticulationSelfCollisionCandidatePairs(articulation, candidatePairs);
+
 	return numAdded;
 }
 
@@ -500,6 +511,14 @@ inline int generateCandidatePairContacts(const CollisionCandidatePair& candidate
 	const ContactPairSettings& settings = {}) {
 	const ContactBody& bodyA = candidatePair.bodyA;
 	const ContactBody& bodyB = candidatePair.bodyB;
+	if (bodyA.type == ContactBodyType::ArticulationLink
+		&& bodyB.type == ContactBodyType::ArticulationLink
+		&& bodyA.articulation == bodyB.articulation) {
+		return generateObbContacts(makeArticulationLinkObb(bodyA.articulation, bodyA.linkId),
+			makeArticulationLinkObb(bodyB.articulation, bodyB.linkId),
+			contacts,
+			settings.handSelf);
+	}
 
 	if (bodyA.type == ContactBodyType::ArticulationLink
 		&& bodyB.type == ContactBodyType::RigidBody) {
