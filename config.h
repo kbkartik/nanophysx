@@ -14,18 +14,20 @@ static constexpr float RIGID_BODY_MOMENTUM_DAMPING_RATE = 0.1f;
 // Contact material and solver
 static constexpr float RESTITUTION = 0.3f;
 static constexpr float RESTITUTION_VELOCITY_THRESHOLD = 2.0f;
-static constexpr float BAUMGARTE = 0.8f;
+static constexpr float BAUMGARTE = 0.4f;
+// The simplified box fingertips need this allowance to avoid over-correcting
+// the opposing pinch. Smaller tested allowances displaced the grounded cube.
 static constexpr float PENETRATION_SLOP = 0.001f;
 static constexpr float STATIC_FRICTION = 0.6f;
 static constexpr float DYNAMIC_FRICTION = 0.45f;
 static constexpr int SOLVER_POSITION_ITERATIONS = 50;
 static constexpr int SOLVER_VELOCITY_ITERATIONS = 1;
-static constexpr float MAX_CONTACT_IMPULSE = 500.0f;
+static constexpr float MAX_CONTACT_IMPULSE = 0.15f;
 static constexpr float JOINT_LIMIT_ERP = 0.8f;
 static constexpr float DEFAULT_MAX_JOINT_VELOCITY = 100.0f;
 
 // Contact manifold persistence
-static constexpr float CONTACT_MATCH_DISTANCE = 0.002f;
+static constexpr float CONTACT_MATCH_DISTANCE = 0.0005f;
 static constexpr float CONTACT_BREAKING_THRESHOLD = 0.0005f;
 static constexpr float CONTACT_MIN_NORMAL_DOT = 0.95f;
 static constexpr float FRICTION_PATCH_MIN_NORMAL_DOT = 0.999f;
