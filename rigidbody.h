@@ -11,7 +11,8 @@ struct BodyProperties {
 	float mass = 0.0f;				  // units: kg
 	Mat3 inertiaBody = Mat3::Zero();  // units: kg*m^2
 	Vec3 halfExtents = Vec3::Zero();  // units: m
-	float maxContactImpulse = 0.0f;	  // units: N*s
+	ContactMaterial material;
+	float maxContactImpulse = 0.0f;	 // units: N*s
 };
 
 // Create the physical properties of a uniform box.

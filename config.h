@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <algorithm>
 
 // Internal units unless stated otherwise:
 // distance m, mass kg, time s, angle rad, force N, torque N*m, and impulse N*s.
@@ -57,20 +58,54 @@ struct ContactManifoldSettings {
 	int maxPointsPerManifold = MAX_POINTS_PER_CONTACT_MANIFOLD;
 };
 
-struct ContactPairProperties {
+enum class MaterialCombineMode {
+	Average = 0,
+	Minimum = 1,
+	Multiply = 2,
+	Maximum = 3,
+};
+
+// Surface properties carried by each collidable body or link.
+struct ContactMaterial {
 	float staticFriction = STATIC_FRICTION;
 	float dynamicFriction = DYNAMIC_FRICTION;
 	float restitution = RESTITUTION;
-	float maxNormalImpulse = MAX_CONTACT_IMPULSE;
+	MaterialCombineMode frictionCombineMode = MaterialCombineMode::Average;
+	MaterialCombineMode restitutionCombineMode = MaterialCombineMode::Average;
 };
 
-struct ContactPairSettings {
-	// Explicit v1 pair values. Impulse caps are units N*s per contact point.
-	ContactPairProperties handCube = {0.6f, 0.45f, 0.3f, 0.15f};
-	ContactPairProperties cubeGround = {0.6f, 0.45f, 0.3f, 0.15f};
-	ContactPairProperties handGround = {0.6f, 0.45f, 0.3f, 0.15f};
-	ContactPairProperties handSelf = {0.6f, 0.45f, 0.3f, 0.15f};
-};
+inline MaterialCombineMode combineMaterialMode(MaterialCombineMode a, MaterialCombineMode b) {
+	return static_cast<int>(a) >= static_cast<int>(b) ? a : b;
+}
+
+inline float combineMaterialValue(float a, float b, MaterialCombineMode mode) {
+	switch (mode) {
+		case MaterialCombineMode::Average:
+			return 0.5f * (a + b);
+		case MaterialCombineMode::Minimum:
+			return std::min(a, b);
+		case MaterialCombineMode::Multiply:
+			return a * b;
+		case MaterialCombineMode::Maximum:
+			return std::max(a, b);
+	}
+	return 0.0f;
+}
+
+inline ContactMaterial combineContactMaterials(const ContactMaterial& a, const ContactMaterial& b) {
+	ContactMaterial combined;
+	combined.frictionCombineMode =
+		combineMaterialMode(a.frictionCombineMode, b.frictionCombineMode);
+	combined.restitutionCombineMode =
+		combineMaterialMode(a.restitutionCombineMode, b.restitutionCombineMode);
+	combined.dynamicFriction = std::max(0.0f,
+		combineMaterialValue(a.dynamicFriction, b.dynamicFriction, combined.frictionCombineMode));
+	combined.staticFriction = std::max(combined.dynamicFriction,
+		combineMaterialValue(a.staticFriction, b.staticFriction, combined.frictionCombineMode));
+	combined.restitution =
+		combineMaterialValue(a.restitution, b.restitution, combined.restitutionCombineMode);
+	return combined;
+}
 
 // Complete runtime physics cadence and solver configuration for one simulation.
 // Task geometry, actuator properties, rewards, and reset ranges are owned elsewhere.
@@ -81,7 +116,7 @@ struct SimulationSettings {
 	float rigidBodyMomentumDampingRate = RIGID_BODY_MOMENTUM_DAMPING_RATE;
 	PGSSolverSettings pgs;
 	ContactManifoldSettings contactManifold;
-	ContactPairSettings contactPairs;
+	ContactMaterial groundMaterial;
 
 	float environmentDt() const {
 		return physicsDt * static_cast<float>(environmentDecimation);

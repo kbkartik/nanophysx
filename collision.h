@@ -15,6 +15,7 @@ struct OrientedBox {
 	Mat3 boxToWorldR = Mat3::Identity();
 	Vec3 halfExtents = Vec3::Zero();
 	ContactBody body;
+	ContactMaterial material;
 };
 
 struct CollisionCandidatePair {
@@ -42,6 +43,7 @@ inline OrientedBox makeRigidBodyObb(RigidBody* body) {
 	box.boxToWorldR = quatToMat3(body->orientation);
 	box.halfExtents = body->properties.halfExtents;
 	box.body = makeRigidContactBody(body);
+	box.material = body->properties.material;
 	return box;
 }
 
@@ -54,6 +56,7 @@ inline OrientedBox makeArticulationLinkObb(Articulation* articulation, int linkI
 	box.boxToWorldR = quatToMat3(linkPose.q);
 	box.halfExtents = link.properties.halfExtents;
 	box.body = makeArticulationLinkContactBody(articulation, linkId);
+	box.material = link.properties.material;
 	return box;
 }
 
@@ -77,19 +80,25 @@ inline std::array<Vec3, 8> boxWorldCorners(const OrientedBox& box) {
 	return corners;
 }
 
+inline void setContactMaterial(
+	ContactPoint& contact, const ContactMaterial& materialA, const ContactMaterial& materialB) {
+	const ContactMaterial combined = combineContactMaterials(materialA, materialB);
+	contact.muStatic = combined.staticFriction;
+	contact.muDynamic = combined.dynamicFriction;
+	contact.restitution = combined.restitution;
+}
+
 inline ContactPoint makeGroundContact(const ContactBody& body,
 	const Vec3& pointWorld,
 	float penetration,
-	const ContactPairProperties& properties = {}) {
+	const ContactMaterial& bodyMaterial,
+	const ContactMaterial& groundMaterial) {
 	// Ground is the fixed z = 0 plane; +Z is the separating normal.
 	ContactPoint contact;
 	contact.bodyA = body;
 	contact.bodyB = makeStaticContactBody();
-	contact.maxNormalImpulse = std::min(
-		properties.maxNormalImpulse, defaultMaxContactImpulse(contact.bodyA, contact.bodyB));
-	contact.muStatic = properties.staticFriction;
-	contact.muDynamic = properties.dynamicFriction;
-	contact.restitution = properties.restitution;
+	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
+	setContactMaterial(contact, bodyMaterial, groundMaterial);
 	contact.pointWorld = pointWorld;
 	contact.normalWorld = Vec3(0.0f, 0.0f, 1.0f);
 	contact.pointBWorld = pointWorld + contact.normalWorld * penetration;
@@ -99,7 +108,7 @@ inline ContactPoint makeGroundContact(const ContactBody& body,
 
 inline int generateBoxGroundContacts(RigidBody* box,
 	std::vector<ContactPoint>& contacts,
-	const ContactPairProperties& properties = {}) {
+	const ContactMaterial& groundMaterial = {}) {
 	int numAdded = 0;
 	const std::array<Vec3, 8> corners = boxWorldCorners(makeRigidBodyObb(box));
 
@@ -108,8 +117,11 @@ inline int generateBoxGroundContacts(RigidBody* box,
 	for (const Vec3& corner : corners) {
 		const float depth = -corner.z();
 		if (depth > 0.0f) {
-			contacts.push_back(
-				makeGroundContact(makeRigidContactBody(box), corner, depth, properties));
+			contacts.push_back(makeGroundContact(makeRigidContactBody(box),
+				corner,
+				depth,
+				box->properties.material,
+				groundMaterial));
 			++numAdded;
 		}
 	}
@@ -120,7 +132,7 @@ inline int generateBoxGroundContacts(RigidBody* box,
 inline int generateArticulationLinkGroundContacts(Articulation* articulation,
 	int linkId,
 	std::vector<ContactPoint>& contacts,
-	const ContactPairProperties& properties = {}) {
+	const ContactMaterial& groundMaterial = {}) {
 	int numAdded = 0;
 	const std::array<Vec3, 8> corners =
 		boxWorldCorners(makeArticulationLinkObb(articulation, linkId));
@@ -128,8 +140,12 @@ inline int generateArticulationLinkGroundContacts(Articulation* articulation,
 	for (const Vec3& corner : corners) {
 		const float depth = -corner.z();
 		if (depth > 0.0f) {
-			contacts.push_back(makeGroundContact(
-				makeArticulationLinkContactBody(articulation, linkId), corner, depth, properties));
+			contacts.push_back(
+				makeGroundContact(makeArticulationLinkContactBody(articulation, linkId),
+					corner,
+					depth,
+					articulation->links[linkId].properties.material,
+					groundMaterial));
 			++numAdded;
 		}
 	}
@@ -224,16 +240,12 @@ inline ContactPoint makeObbContactPoint(const OrientedBox& a,
 	const OrientedBox& b,
 	const Vec3& pointAWorld,
 	const Vec3& pointBWorld,
-	const Vec3& normalWorld,
-	const ContactPairProperties& properties = {}) {
+	const Vec3& normalWorld) {
 	ContactPoint contact;
 	contact.bodyA = a.body;
 	contact.bodyB = b.body;
-	contact.maxNormalImpulse = std::min(
-		properties.maxNormalImpulse, defaultMaxContactImpulse(contact.bodyA, contact.bodyB));
-	contact.muStatic = properties.staticFriction;
-	contact.muDynamic = properties.dynamicFriction;
-	contact.restitution = properties.restitution;
+	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
+	setContactMaterial(contact, a.material, b.material);
 	contact.pointWorld = pointAWorld;
 	contact.pointBWorld = pointBWorld;
 	contact.normalWorld = normalizedOrZero(normalWorld);
@@ -293,8 +305,7 @@ inline std::vector<Vec3> clipPolygonAgainstPlane(
 inline int generateObbFaceContacts(const OrientedBox& a,
 	const OrientedBox& b,
 	const ObbSatResult& sat,
-	std::vector<ContactPoint>& contacts,
-	const ContactPairProperties& properties) {
+	std::vector<ContactPoint>& contacts) {
 	const OrientedBox& reference = sat.referenceFaceOnA ? a : b;
 	const OrientedBox& incident = sat.referenceFaceOnA ? b : a;
 	const Vec3 referenceOutward = sat.referenceFaceOnA ? -sat.normalWorld : sat.normalWorld;
@@ -343,7 +354,7 @@ inline int generateObbFaceContacts(const OrientedBox& a,
 		const Vec3 referencePoint = incidentPoint - referenceOutward * separation;
 		const Vec3 pointA = sat.referenceFaceOnA ? referencePoint : incidentPoint;
 		const Vec3 pointB = sat.referenceFaceOnA ? incidentPoint : referencePoint;
-		contacts.push_back(makeObbContactPoint(a, b, pointA, pointB, sat.normalWorld, properties));
+		contacts.push_back(makeObbContactPoint(a, b, pointA, pointB, sat.normalWorld));
 		++numAdded;
 	}
 
@@ -424,8 +435,7 @@ inline void closestPointsBetweenSegments(
 inline int generateObbEdgeContact(const OrientedBox& a,
 	const OrientedBox& b,
 	const ObbSatResult& sat,
-	std::vector<ContactPoint>& contacts,
-	const ContactPairProperties& properties) {
+	std::vector<ContactPoint>& contacts) {
 	if (!sat.hasEdgeFeature) {
 		return 0;
 	}
@@ -435,34 +445,29 @@ inline int generateObbEdgeContact(const OrientedBox& a,
 	Vec3 pointA;
 	Vec3 pointB;
 	closestPointsBetweenSegments(edgeA, edgeB, pointA, pointB);
-	contacts.push_back(makeObbContactPoint(a, b, pointA, pointB, sat.edgeNormalWorld, properties));
+	contacts.push_back(makeObbContactPoint(a, b, pointA, pointB, sat.edgeNormalWorld));
 	return 1;
 }
 
-inline int generateObbContacts(const OrientedBox& a,
-	const OrientedBox& b,
-	std::vector<ContactPoint>& contacts,
-	const ContactPairProperties& properties = {}) {
+inline int generateObbContacts(
+	const OrientedBox& a, const OrientedBox& b, std::vector<ContactPoint>& contacts) {
 	const ObbSatResult sat = computeObbSat(a, b);
 	if (!sat.intersects) {
 		return 0;
 	}
 
-	const int faceContacts = generateObbFaceContacts(a, b, sat, contacts, properties);
+	const int faceContacts = generateObbFaceContacts(a, b, sat, contacts);
 	if (faceContacts > 0) {
 		return faceContacts;
 	}
 
-	return generateObbEdgeContact(a, b, sat, contacts, properties);
+	return generateObbEdgeContact(a, b, sat, contacts);
 }
 
-inline int generateArticulationLinkBoxContacts(Articulation* articulation,
-	int linkId,
-	RigidBody* box,
-	std::vector<ContactPoint>& contacts,
-	const ContactPairProperties& properties = {}) {
+inline int generateArticulationLinkBoxContacts(
+	Articulation* articulation, int linkId, RigidBody* box, std::vector<ContactPoint>& contacts) {
 	return generateObbContacts(
-		makeArticulationLinkObb(articulation, linkId), makeRigidBodyObb(box), contacts, properties);
+		makeArticulationLinkObb(articulation, linkId), makeRigidBodyObb(box), contacts);
 }
 
 inline int generateArticulationSelfCollisionCandidatePairs(
@@ -508,7 +513,7 @@ inline int generateArticulationBoxGroundCandidatePairs(Articulation* articulatio
 
 inline int generateCandidatePairContacts(const CollisionCandidatePair& candidatePair,
 	std::vector<ContactPoint>& contacts,
-	const ContactPairSettings& settings = {}) {
+	const ContactMaterial& groundMaterial = {}) {
 	const ContactBody& bodyA = candidatePair.bodyA;
 	const ContactBody& bodyB = candidatePair.bodyB;
 	if (bodyA.type == ContactBodyType::ArticulationLink
@@ -516,23 +521,22 @@ inline int generateCandidatePairContacts(const CollisionCandidatePair& candidate
 		&& bodyA.articulation == bodyB.articulation) {
 		return generateObbContacts(makeArticulationLinkObb(bodyA.articulation, bodyA.linkId),
 			makeArticulationLinkObb(bodyB.articulation, bodyB.linkId),
-			contacts,
-			settings.handSelf);
+			contacts);
 	}
 
 	if (bodyA.type == ContactBodyType::ArticulationLink
 		&& bodyB.type == ContactBodyType::RigidBody) {
 		return generateArticulationLinkBoxContacts(
-			bodyA.articulation, bodyA.linkId, bodyB.rigid, contacts, settings.handCube);
+			bodyA.articulation, bodyA.linkId, bodyB.rigid, contacts);
 	}
 
 	if (bodyA.type == ContactBodyType::RigidBody && bodyB.type == ContactBodyType::Static) {
-		return generateBoxGroundContacts(bodyA.rigid, contacts, settings.cubeGround);
+		return generateBoxGroundContacts(bodyA.rigid, contacts, groundMaterial);
 	}
 
 	if (bodyA.type == ContactBodyType::ArticulationLink && bodyB.type == ContactBodyType::Static) {
 		return generateArticulationLinkGroundContacts(
-			bodyA.articulation, bodyA.linkId, contacts, settings.handGround);
+			bodyA.articulation, bodyA.linkId, contacts, groundMaterial);
 	}
 
 	return 0;
@@ -540,10 +544,10 @@ inline int generateCandidatePairContacts(const CollisionCandidatePair& candidate
 
 inline int generateCandidatePairContacts(const std::vector<CollisionCandidatePair>& candidatePairs,
 	std::vector<ContactPoint>& contacts,
-	const ContactPairSettings& settings = {}) {
+	const ContactMaterial& groundMaterial = {}) {
 	int numAdded = 0;
 	for (const CollisionCandidatePair& candidatePair : candidatePairs) {
-		numAdded += generateCandidatePairContacts(candidatePair, contacts, settings);
+		numAdded += generateCandidatePairContacts(candidatePair, contacts, groundMaterial);
 	}
 	return numAdded;
 }

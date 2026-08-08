@@ -129,12 +129,27 @@ py::dict readVisualizationState(const NanoPinchLiftCore& core) {
 	return state;
 }
 
-py::dict contactPairSettings(const ContactPairProperties& properties) {
+const char* materialCombineModeName(MaterialCombineMode mode) {
+	switch (mode) {
+		case MaterialCombineMode::Average:
+			return "average";
+		case MaterialCombineMode::Minimum:
+			return "minimum";
+		case MaterialCombineMode::Multiply:
+			return "multiply";
+		case MaterialCombineMode::Maximum:
+			return "maximum";
+	}
+	return "unknown";
+}
+
+py::dict contactMaterialSettings(const ContactMaterial& material) {
 	py::dict result;
-	result["static_friction"] = properties.staticFriction;
-	result["dynamic_friction"] = properties.dynamicFriction;
-	result["restitution"] = properties.restitution;
-	result["maximum_normal_impulse"] = properties.maxNormalImpulse;
+	result["static_friction"] = material.staticFriction;
+	result["dynamic_friction"] = material.dynamicFriction;
+	result["restitution"] = material.restitution;
+	result["friction_combine_mode"] = materialCombineModeName(material.frictionCombineMode);
+	result["restitution_combine_mode"] = materialCombineModeName(material.restitutionCombineMode);
 	return result;
 }
 
@@ -160,6 +175,25 @@ py::dict readModelAndSettings(const NanoPinchLiftCore& core) {
 	model["cube_nominal_position"] = arrayFromVec3(
 		Vec3(CUBE_NOMINAL_POSITION_X, CUBE_NOMINAL_POSITION_Y, CUBE_NOMINAL_POSITION_Z));
 
+	py::list handLinkContactProperties;
+	for (int linkId = 0; linkId < core.hand.linkCount(); ++linkId) {
+		const Link& link = core.hand.links[linkId];
+		if (link.isVirtual) {
+			continue;
+		}
+		py::dict properties;
+		properties["link_id"] = linkId;
+		properties["material"] = contactMaterialSettings(link.properties.material);
+		properties["maximum_contact_impulse"] = link.properties.maxContactImpulse;
+		handLinkContactProperties.append(properties);
+	}
+	model["hand_link_contact_properties"] = handLinkContactProperties;
+
+	py::dict cubeContactProperties;
+	cubeContactProperties["material"] = contactMaterialSettings(core.cube.properties.material);
+	cubeContactProperties["maximum_contact_impulse"] = core.cube.properties.maxContactImpulse;
+	model["cube_contact_properties"] = cubeContactProperties;
+
 	const SimulationSettings& settings = core.settings;
 	py::dict solver;
 	solver["position_iterations"] = settings.pgs.positionIterations;
@@ -179,12 +213,6 @@ py::dict readModelAndSettings(const NanoPinchLiftCore& core) {
 	manifold["friction_anchor_bias_factor"] = settings.contactManifold.frictionAnchorBiasFactor;
 	manifold["maximum_points_per_manifold"] = settings.contactManifold.maxPointsPerManifold;
 
-	py::dict contactPairs;
-	contactPairs["hand_cube"] = contactPairSettings(settings.contactPairs.handCube);
-	contactPairs["cube_ground"] = contactPairSettings(settings.contactPairs.cubeGround);
-	contactPairs["hand_ground"] = contactPairSettings(settings.contactPairs.handGround);
-	contactPairs["hand_self"] = contactPairSettings(settings.contactPairs.handSelf);
-
 	py::dict simulation;
 	simulation["physics_dt"] = settings.physicsDt;
 	simulation["environment_decimation"] = settings.environmentDecimation;
@@ -193,7 +221,7 @@ py::dict readModelAndSettings(const NanoPinchLiftCore& core) {
 	simulation["rigid_body_momentum_damping_rate"] = settings.rigidBodyMomentumDampingRate;
 	simulation["solver"] = solver;
 	simulation["contact_manifold"] = manifold;
-	simulation["contact_pairs"] = contactPairs;
+	simulation["ground_contact_material"] = contactMaterialSettings(settings.groundMaterial);
 
 	py::dict result;
 	result["model"] = model;

@@ -116,6 +116,9 @@ struct CachedFrictionPatch {
 struct ContactManifold {
 	ContactBody bodyA;
 	ContactBody bodyB;
+	float muStatic = STATIC_FRICTION;
+	float muDynamic = DYNAMIC_FRICTION;
+	float restitution = RESTITUTION;
 	std::vector<CachedContactPoint> points;
 	std::vector<CachedFrictionPatch> frictionPatches;
 };

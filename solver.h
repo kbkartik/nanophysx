@@ -188,7 +188,7 @@ inline Eigen::VectorXf stepArticulationBoxGroundPGS(ContactManifoldCache& manifo
 	std::vector<CollisionCandidatePair> candidatePairs;
 	generateArticulationBoxGroundCandidatePairs(&articulation, &box, candidatePairs);
 	contacts.clear();
-	generateCandidatePairContacts(candidatePairs, contacts, settings.contactPairs);
+	generateCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
 	const Eigen::VectorXf driveImpulses =
 		solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs);
 

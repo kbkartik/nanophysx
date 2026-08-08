@@ -241,6 +241,9 @@ inline ContactPoint makeContactPointFromCached(const ContactManifold& manifold,
 	contact.bodyA = manifold.bodyA;
 	contact.bodyB = manifold.bodyB;
 	contact.maxNormalImpulse = defaultMaxContactImpulse(contact.bodyA, contact.bodyB);
+	contact.muStatic = manifold.muStatic;
+	contact.muDynamic = manifold.muDynamic;
+	contact.restitution = manifold.restitution;
 	contact.pointWorld = point.pointWorld;
 	contact.pointBWorld = bodyWorldPoint(manifold.bodyB, point.localPointB);
 	contact.normalWorld = normalizedOrZero(bodyWorldVector(manifold.bodyB, point.normalLocalB));
@@ -278,6 +281,9 @@ struct ContactManifoldCache {
 		ContactManifold manifold;
 		manifold.bodyA = contact.bodyA;
 		manifold.bodyB = contact.bodyB;
+		manifold.muStatic = contact.muStatic;
+		manifold.muDynamic = contact.muDynamic;
+		manifold.restitution = contact.restitution;
 		manifolds.push_back(manifold);
 		return static_cast<int>(manifolds.size()) - 1;
 	}
@@ -349,6 +355,9 @@ struct ContactManifoldCache {
 		}
 
 		ContactManifold& manifold = manifolds[manifoldIndex];
+		manifold.muStatic = contact.muStatic;
+		manifold.muDynamic = contact.muDynamic;
+		manifold.restitution = contact.restitution;
 
 		// Try to let the new contact inherit cached impulse memory from the
 		// nearest compatible point in this manifold.
