@@ -4,3 +4,4 @@ logs/
 pseudocode/
 tests/
 __pycache__/
+runs/

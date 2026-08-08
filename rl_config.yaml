@@ -1,0 +1,56 @@
+training:
+  seed: 1
+  total_timesteps: 1013760
+  learning_rate: 0.0003
+  num_envs: 6
+  batch_size: 1536
+  minibatch_size: 192
+  update_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_coef: 0.2
+  clip_value_loss: true
+  ent_coef: 0.0
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  anneal_learning_rate: true
+  run_directory: runs
+
+environment:
+  position_action_scale_degrees:
+    index_mcp_abduction: 10.0
+    index_mcp_flexion: 12.0
+    index_pip_flexion: 14.0
+    index_dip_flexion: 15.0
+    thumb_cmc_opposition: 9.0
+    thumb_cmc_flexion: 18.0
+    thumb_mcp_flexion: 10.0
+    thumb_ip_flexion: 25.0
+  episode_length_steps: 500
+  approach_kernel_width: 0.01
+  opposing_surface_tolerance: 0.002
+  success_lift_height: 0.001
+  success_dwell_steps: 10
+  stable_lift_max_linear_speed: 0.10
+  success_max_vertical_speed: 0.05
+  success_max_angular_speed: 2.0
+  workspace_radius: 0.15
+  minimum_cube_center_height: 0.0
+  drop_lift_height: 0.0005
+  drop_grace_steps: 10
+  observation_position_bound: 0.5
+  observation_linear_velocity_bound: 20.0
+  observation_angular_velocity_bound: 1000.0
+  observation_tip_displacement_bound: 0.5
+  reward_tip_approach: 1.0
+  reward_pinch_contact: 2.0
+  reward_lift_progress: 5.0
+  reward_lifted: 2.0
+  reward_stable_lift: 2.0
+  reward_action_rate_penalty: 0.01
+  reward_joint_velocity_penalty: 0.001
+  reward_effort_penalty: 0.001
+  reward_step_penalty: 0.25
+  reward_success_bonus: 10.0
+  reward_failure_penalty: 5.0
+  reward_timeout_penalty: 5.0
