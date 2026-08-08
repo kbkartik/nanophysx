@@ -256,23 +256,37 @@ inline ArticulationTree makeRightHandTree() {
 	return tree;
 }
 
-inline Articulation makeRightHand() {
-	Articulation hand;
-	hand.basePoseWorld.p = Vec3(0.0f, 0.0f, HAND_BASE_HEIGHT);
-	hand.addTree(makeRightHandTree());
-	for (int indexLink : HAND_INDEX_PHYSICAL_LINKS) {
-		for (int thumbLink : HAND_THUMB_PHYSICAL_LINKS) {
-			hand.selfCollisionLinkPairs.push_back({indexLink, thumbLink});
-		}
-	}
+inline void resetRightHandState(Articulation& hand) {
 	assert(activeDofCount(hand) == HandDofSlots);
+	hand.basePoseWorld = identityTransform3();
+	hand.basePoseWorld.p = Vec3(0.0f, 0.0f, HAND_BASE_HEIGHT);
+
 	const Eigen::Map<const Eigen::VectorXf> defaultPositions(
 		HAND_DEFAULT_JOINT_POSITIONS.data(), HandDofSlots);
 	const Eigen::Map<const Eigen::VectorXf> defaultVelocities(
 		HAND_DEFAULT_JOINT_VELOCITIES.data(), HandDofSlots);
 	setActiveJointState(hand, defaultPositions, defaultVelocities);
 	setActiveDriveTargets(hand, defaultPositions, defaultVelocities);
+
+	for (Link& link : hand.links) {
+		Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			joint.setAcceleration(localDof, 0.0f);
+			joint.setAppliedForce(localDof, 0.0f);
+		}
+	}
 	hand.updateKinematics();
+}
+
+inline Articulation makeRightHand() {
+	Articulation hand;
+	hand.addTree(makeRightHandTree());
+	for (int indexLink : HAND_INDEX_PHYSICAL_LINKS) {
+		for (int thumbLink : HAND_THUMB_PHYSICAL_LINKS) {
+			hand.selfCollisionLinkPairs.push_back({indexLink, thumbLink});
+		}
+	}
+	resetRightHandState(hand);
 	return hand;
 }
 

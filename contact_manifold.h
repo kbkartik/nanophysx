@@ -258,6 +258,11 @@ struct ContactManifoldCache {
 	ContactManifoldSettings settings;
 	int frameIndex = 0;
 
+	void clear() {
+		manifolds.clear();
+		frameIndex = 0;
+	}
+
 	// Manifold lookup is by exact ordered body pair.
 	int findManifold(const ContactPoint& contact) const {
 		for (int i = 0; i < static_cast<int>(manifolds.size()); ++i) {
