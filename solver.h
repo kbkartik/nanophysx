@@ -136,7 +136,7 @@ inline void finishPGSSolve(ContactManifoldCache& manifolds,
 }
 
 // Solve prepared contacts and articulation-internal rows without advancing poses.
-inline void solvePGSConstraints(ContactManifoldCache& manifolds,
+inline Eigen::VectorXf solvePGSConstraints(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	Articulation& articulation,
 	float dt,
@@ -153,11 +153,12 @@ inline void solvePGSConstraints(ContactManifoldCache& manifolds,
 	}
 
 	finishPGSSolve(manifolds, contacts, articulation, state, dt);
+	return solvedImplicitDriveImpulses(articulation, state.jointDrives);
 }
 
 // Advance one articulation and one rigid box on the ground.
 // Integrate velocities before PGS constraints and poses afterward.
-inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
+inline Eigen::VectorXf stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 	Articulation& articulation,
 	RigidBody& box,
 	std::vector<ContactPoint>& contacts,
@@ -188,7 +189,8 @@ inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 	generateArticulationBoxGroundCandidatePairs(&articulation, &box, candidatePairs);
 	contacts.clear();
 	generateCandidatePairContacts(candidatePairs, contacts, settings.contactPairs);
-	solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs);
+	const Eigen::VectorXf driveImpulses =
+		solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs);
 
 	articulation.integrateJointPositions(dt);
 	box.integratePose(dt);
@@ -201,4 +203,5 @@ inline void stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
 			joint.setAppliedForce(localDof, 0.0f);
 		}
 	}
+	return driveImpulses;
 }
