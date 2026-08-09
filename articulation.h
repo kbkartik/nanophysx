@@ -372,19 +372,21 @@ struct Articulation {
 		}
 	}
 
-	void integrateJointPositions(float dt) {
+	void integrateJointPositions(
+		float dt, const Eigen::VectorXf& postPositionPhaseJointVelocities) {
 		for (int linkId = 0; linkId < linkCount(); ++linkId) {
 			Joint& joint = links[linkId].joint;
 			if (joint.type == JointType::Revolute) {
 				if (!joint.dofLocked[0]) {
-					joint.q[0] += joint.qd[0] * dt;
+					joint.q[0] += postPositionPhaseJointVelocities(joint.dofOffset) * dt;
 				}
 				continue;
 			}
 
-			const Vec3 angularVelocity(joint.dofLocked[0] ? 0.0f : joint.qd[0],
-				joint.dofLocked[1] ? 0.0f : joint.qd[1],
-				joint.dofLocked[2] ? 0.0f : joint.qd[2]);
+			const Vec3 angularVelocity(
+				joint.dofLocked[0] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset),
+				joint.dofLocked[1] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset + 1),
+				joint.dofLocked[2] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset + 2));
 			const Quat deltaRotation = quatFromRotationVector(angularVelocity * dt);
 			Quat nextOrientation = (joint.qQuat * deltaRotation).normalized();
 			enforceSphericalLockedAxes(linkId, nextOrientation);

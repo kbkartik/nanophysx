@@ -111,14 +111,19 @@ struct RigidBody {
 		updateVelocities();
 	}
 
-	void integratePose(float dt) {
+	void integratePose(float dt,
+		const Vec3& postPositionPhaseLinearVelocity,
+		const Vec3& postPositionPhaseAngularVelocity) {
 		if (inverseMass == 0.0f)
 			return;
 
-		position += linearVelocity * dt;
+		position += postPositionPhaseLinearVelocity * dt;
 
 		// Integrate qdot = 0.5 * [0, angularVelocity] * q.
-		Quat omegaQuat(0.f, angularVelocity.x(), angularVelocity.y(), angularVelocity.z());
+		Quat omegaQuat(0.f,
+			postPositionPhaseAngularVelocity.x(),
+			postPositionPhaseAngularVelocity.y(),
+			postPositionPhaseAngularVelocity.z());
 		Quat qdot = omegaQuat * orientation;
 		orientation.w() += 0.5f * dt * qdot.w();
 		orientation.x() += 0.5f * dt * qdot.x();

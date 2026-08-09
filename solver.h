@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cassert>
+
 #include "collision.h"
 #include "config.h"
 #include "contact_manifold.h"
@@ -20,6 +22,13 @@ struct PGSSolveState {
 	JointLimitState jointLimits;
 	JointVelocityLimitState jointVelocityLimits;
 	Eigen::VectorXf velocityBeforeConstraints;
+};
+
+struct PGSSolveResult {
+	Eigen::VectorXf driveImpulses;
+	Eigen::VectorXf postPositionPhaseJointVelocities;
+	Vec3 postPositionPhaseLinearVelocity = Vec3::Zero();
+	Vec3 postPositionPhaseAngularVelocity = Vec3::Zero();
 };
 
 inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldCache& manifolds,
@@ -138,15 +147,33 @@ inline void finishPGSSolve(ContactManifoldCache& manifolds,
 }
 
 // Solve prepared contacts and articulation-internal rows without advancing poses.
-inline Eigen::VectorXf solvePGSConstraints(ContactManifoldCache& manifolds,
+inline PGSSolveResult solvePGSConstraints(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	Articulation& articulation,
 	float dt,
-	const PGSSolverSettings& settings = {}) {
+	const PGSSolverSettings& settings = {},
+	const RigidBody* rigidBody = nullptr) {
+	assert(settings.positionIterations >= 1);
+	assert(settings.velocityIterations >= 1);
 	PGSSolveState state = preparePGSSolve(manifolds, contacts, articulation, dt, settings);
+	PGSSolveResult result;
 
 	for (int iteration = 0; iteration < settings.positionIterations; ++iteration) {
 		solvePGSIteration(manifolds, contacts, articulation, state, dt, false, settings);
+	}
+
+	// Position iterations produce the velocities used to advance poses.
+	result.postPositionPhaseJointVelocities = Eigen::VectorXf::Zero(articulation.dofCount());
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			result.postPositionPhaseJointVelocities(joint.dofOffset + localDof) =
+				joint.qd[localDof];
+		}
+	}
+	if (rigidBody != nullptr) {
+		result.postPositionPhaseLinearVelocity = rigidBody->linearVelocity;
+		result.postPositionPhaseAngularVelocity = rigidBody->angularVelocity;
 	}
 
 	beginVelocityPhase(contacts, state);
@@ -155,7 +182,8 @@ inline Eigen::VectorXf solvePGSConstraints(ContactManifoldCache& manifolds,
 	}
 
 	finishPGSSolve(manifolds, contacts, articulation, state, dt);
-	return solvedImplicitDriveImpulses(articulation, state.jointDrives);
+	result.driveImpulses = solvedImplicitDriveImpulses(articulation, state.jointDrives);
+	return result;
 }
 
 // Advance one articulation and one rigid box on the ground.
@@ -191,11 +219,14 @@ inline Eigen::VectorXf stepArticulationBoxGroundPGS(ContactManifoldCache& manifo
 	generateArticulationBoxGroundCandidatePairs(&articulation, &box, candidatePairs);
 	contacts.clear();
 	generateCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
-	const Eigen::VectorXf driveImpulses =
-		solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs);
+	const PGSSolveResult solveResult =
+		solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs, &box);
 
-	articulation.integrateJointPositions(dt);
-	box.integratePose(dt);
+	// Integrate positions with position phase velocities, not velocity phase velocities.
+	articulation.integrateJointPositions(dt, solveResult.postPositionPhaseJointVelocities);
+	box.integratePose(dt,
+		solveResult.postPositionPhaseLinearVelocity,
+		solveResult.postPositionPhaseAngularVelocity);
 	articulation.updateKinematics();
 
 	box.clearAccumulators();
@@ -205,5 +236,5 @@ inline Eigen::VectorXf stepArticulationBoxGroundPGS(ContactManifoldCache& manifo
 			joint.setAppliedForce(localDof, 0.0f);
 		}
 	}
-	return driveImpulses;
+	return solveResult.driveImpulses;
 }

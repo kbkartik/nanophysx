@@ -38,6 +38,7 @@ inline JointVector jointDrivePositionError(const Articulation& articulation, int
 	return error;
 }
 
+// NanoSim implements PhysX force drives. PhysX acceleration drives are out of scope.
 struct ImplicitDriveCoefficients {
 	float targetVelocityWithBias = 0.0f;
 	float velocityMultiplier = 0.0f;
