@@ -202,7 +202,8 @@ inline void prepareContactPoint(ContactPoint& contact,
 	float dt,
 	float baumgarte = BAUMGARTE,
 	float penetrationSlop = PENETRATION_SLOP,
-	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD) {
+	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD,
+	float maximumDepenetrationVelocity = MAX_DEPENETRATION_VELOCITY) {
 	// Tangents are rebuilt during preparation so they can follow current
 	// relative motion while staying orthogonal to the collision normal.
 	const Vec3 velocityA = bodyPointVelocityWorld(contact.bodyA, contact.pointWorld);
@@ -221,7 +222,9 @@ inline void prepareContactPoint(ContactPoint& contact,
 	// Baumgarte turns penetration depth into a target separating velocity. The
 	// slop prevents tiny overlaps from generating jittery correction impulses.
 	if (dt > 0.0f) {
-		contact.bias = baumgarte * std::max(contact.penetration - penetrationSlop, 0.0f) / dt;
+		const float penetrationBias =
+			baumgarte * std::max(contact.penetration - penetrationSlop, 0.0f) / dt;
+		contact.bias = std::min(penetrationBias, maximumDepenetrationVelocity);
 	} else {
 		contact.bias = 0.0f;
 	}
@@ -345,8 +348,14 @@ inline void prepareContactPoints(std::vector<ContactPoint>& contacts,
 	float dt,
 	float baumgarte = BAUMGARTE,
 	float penetrationSlop = PENETRATION_SLOP,
-	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD) {
+	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD,
+	float maximumDepenetrationVelocity = MAX_DEPENETRATION_VELOCITY) {
 	for (ContactPoint& contact : contacts) {
-		prepareContactPoint(contact, dt, baumgarte, penetrationSlop, restitutionVelocityThreshold);
+		prepareContactPoint(contact,
+			dt,
+			baumgarte,
+			penetrationSlop,
+			restitutionVelocityThreshold,
+			maximumDepenetrationVelocity);
 	}
 }

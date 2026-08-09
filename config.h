@@ -17,6 +17,8 @@ static constexpr float RIGID_BODY_MOMENTUM_DAMPING_RATE = 0.1f;
 static constexpr float RESTITUTION = 0.3f;
 static constexpr float RESTITUTION_VELOCITY_THRESHOLD = 2.0f;
 static constexpr float BAUMGARTE = 0.4f;
+// PhysX stores maximum depenetration velocity per body. NanoSim uses one global value.
+static constexpr float MAX_DEPENETRATION_VELOCITY = 3.0f;
 // The simplified box fingertips need this allowance to avoid over-correcting
 // the opposing pinch. Smaller tested allowances displaced the grounded cube.
 static constexpr float PENETRATION_SLOP = 0.001f;
@@ -47,6 +49,7 @@ struct PGSSolverSettings {
 	float contactBaumgarte = BAUMGARTE;
 	float contactPenetrationSlop = PENETRATION_SLOP;
 	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD;
+	float maximumDepenetrationVelocity = MAX_DEPENETRATION_VELOCITY;
 	float jointLimitErp = JOINT_LIMIT_ERP;
 };
 

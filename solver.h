@@ -31,7 +31,8 @@ inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldC
 		dt,
 		settings.contactBaumgarte,
 		settings.contactPenetrationSlop,
-		settings.restitutionVelocityThreshold);
+		settings.restitutionVelocityThreshold,
+		settings.maximumDepenetrationVelocity);
 	manifolds.applyNormalWarmStart(contacts);
 
 	std::vector<FrictionAnchorSolverRow> frictionRows =

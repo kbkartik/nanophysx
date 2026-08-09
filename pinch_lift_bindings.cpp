@@ -201,6 +201,7 @@ py::dict readModelAndSettings(const NanoPinchLiftCore& core) {
 	solver["contact_baumgarte"] = settings.pgs.contactBaumgarte;
 	solver["contact_penetration_slop"] = settings.pgs.contactPenetrationSlop;
 	solver["restitution_velocity_threshold"] = settings.pgs.restitutionVelocityThreshold;
+	solver["maximum_depenetration_velocity"] = settings.pgs.maximumDepenetrationVelocity;
 	solver["joint_limit_erp"] = settings.pgs.jointLimitErp;
 
 	py::dict manifold;
