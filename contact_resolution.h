@@ -230,11 +230,11 @@ inline void prepareContactPoint(ContactPoint& contact,
 	}
 
 	const float preSolverNormalVelocity = dot(velocityA - velocityB, contact.normalWorld);
-	contact.restitutionTargetVelocity = 0.0f;
-	if (contact.restitution > 0.0f && preSolverNormalVelocity < -restitutionVelocityThreshold) {
-		contact.restitutionTargetVelocity = -contact.restitution * preSolverNormalVelocity;
-	}
-	contact.normalTargetVelocity = std::max(contact.bias, contact.restitutionTargetVelocity);
+	const bool bounceActive =
+		contact.restitution > 0.0f && preSolverNormalVelocity < -restitutionVelocityThreshold;
+	contact.restitutionTargetVelocity =
+		bounceActive ? -contact.restitution * preSolverNormalVelocity : 0.0f;
+	contact.normalTargetVelocity = bounceActive ? contact.restitutionTargetVelocity : contact.bias;
 }
 
 inline Vec3 relativeContactVelocityWorld(const ContactPoint& contact) {

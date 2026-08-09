@@ -63,8 +63,8 @@ struct ContactPoint {
 	// Units: m/s.
 	float bias = 0.0f;
 	// Restitution is computed once from the pre-solver closing velocity. Position
-	// iterations use the larger of bounce and penetration targets; velocity
-	// iterations retain only the bounce target.
+	// iterations use bounce for fast impacts and penetration bias otherwise.
+	// Velocity iterations retain only the bounce target.
 	float restitutionTargetVelocity = 0.0f;
 	float normalTargetVelocity = 0.0f;
 	float frictionBias0 = 0.0f;

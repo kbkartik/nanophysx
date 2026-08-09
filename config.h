@@ -15,6 +15,7 @@ static constexpr float RIGID_BODY_MOMENTUM_DAMPING_RATE = 0.1f;
 
 // Contact material and solver
 static constexpr float RESTITUTION = 0.3f;
+// PhysX calls this scene setting bounceThresholdVelocity.
 static constexpr float RESTITUTION_VELOCITY_THRESHOLD = 2.0f;
 static constexpr float BAUMGARTE = 0.4f;
 // PhysX stores maximum depenetration velocity per body. NanoSim uses one global value.
@@ -26,7 +27,7 @@ static constexpr float STATIC_FRICTION = 0.6f;
 static constexpr float DYNAMIC_FRICTION = 0.45f;
 static constexpr int SOLVER_POSITION_ITERATIONS = 50;
 static constexpr int SOLVER_VELOCITY_ITERATIONS = 1;
-static constexpr float MAX_CONTACT_IMPULSE = 0.15f;
+static constexpr float MAX_CONTACT_IMPULSE = 5.0f;
 static constexpr float JOINT_LIMIT_ERP = 0.8f;
 static constexpr float DEFAULT_MAX_JOINT_VELOCITY = 100.0f;
 // NanoSim uses meters, so PhysX's inverse length scale is one.
@@ -38,7 +39,7 @@ static constexpr float CONTACT_MATCH_DISTANCE = 0.0005f;
 static constexpr float CONTACT_BREAKING_THRESHOLD = 0.0005f;
 static constexpr float CONTACT_MIN_NORMAL_DOT = 0.95f;
 static constexpr float FRICTION_PATCH_MIN_NORMAL_DOT = 0.999f;
-static constexpr float CONTACT_WARM_START_FACTOR = 0.85f;
+static constexpr float CONTACT_WARM_START_FACTOR = 0.0f;
 static constexpr float FRICTION_ANCHOR_BIAS_FACTOR = 1.0f;
 static constexpr int MAX_POINTS_PER_CONTACT_MANIFOLD = 4;
 
