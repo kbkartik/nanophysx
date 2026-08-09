@@ -567,6 +567,28 @@ inline ImpulseResponseResult articulationImpulseResponseLocal(const Articulation
 		: propagateImpulseLocal(articulation, linkId, impulseInLink, scratch);
 }
 
+// Scale each link's CFM by its largest linear response to a world-space unit impulse.
+inline void updateArticulationLinkCfm(Articulation& articulation, const ABAScratch& scratch) {
+	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
+		Link& link = articulation.links[linkId];
+		const Quat worldToLink = link.poseWorld.q.conjugate();
+		float maximumLinearResponse = 0.0f;
+		for (int axis = 0; axis < 3; ++axis) {
+			Vec3 impulseWorld = Vec3::Zero();
+			impulseWorld(axis) = 1.0f;
+			const SpatialVec impulseInLink =
+				makeSpatialForce(rotate(worldToLink, impulseWorld), Vec3::Zero());
+			const SpatialVec responseInLink =
+				articulationImpulseResponseLocal(articulation, linkId, impulseInLink, scratch)
+					.linkDeltaVelocity;
+			const Vec3 linearResponseWorld =
+				rotate(link.poseWorld.q, spatialMotionLinear(responseInLink));
+			maximumLinearResponse = std::max(maximumLinearResponse, linearResponseWorld(axis));
+		}
+		link.cfm = ARTICULATION_CFM_SCALE * maximumLinearResponse;
+	}
+}
+
 // Apply an impulse using ABA data that the caller has already prepared.
 inline void applyImpulseToJointVelocities(Articulation& articulation,
 	int linkId,

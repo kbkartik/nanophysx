@@ -80,6 +80,7 @@ struct Joint {
 	std::array<float, MaxJointDofs> kp = {};
 	std::array<float, MaxJointDofs> kd = {};
 	std::array<float, MaxJointDofs> driveMaxForce = {};
+	// Negative and NaN values are invalid. Positive infinity disables the limit.
 	std::array<float, MaxJointDofs> maxJointVelocity = {
 		DEFAULT_MAX_JOINT_VELOCITY, DEFAULT_MAX_JOINT_VELOCITY, DEFAULT_MAX_JOINT_VELOCITY};
 	std::array<float, MaxJointDofs> limitLower = {};
@@ -186,6 +187,7 @@ struct Link {
 	bool isVirtual = false;
 	Transform3 poseWorld = identityTransform3();
 	SpatialVec twistLocal = SpatialVec::Zero();
+	float cfm = 0.0f;  // Scaled constraint response for the current solver step.
 
 	SpatialMat spatialInertia() const {
 		return spatialInertiaAtComFrame(properties);

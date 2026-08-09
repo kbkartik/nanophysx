@@ -60,7 +60,8 @@ inline JointLimitState prepareJointLimits(
 			row.errorLow = position(localDof) - joint.limitLower[localDof];
 			row.errorHigh = joint.limitUpper[localDof] - position(localDof);
 			row.response = axisResponse.response;
-			row.reciprocalResponse = 1.0f / axisResponse.response;
+			row.reciprocalResponse =
+				1.0f / (axisResponse.response + jointConstraintCfm(articulation, linkId));
 			row.jointDeltaVelocityPerImpulse = axisResponse.jointDeltaVelocityPerImpulse;
 			state.rows.push_back(row);
 		}

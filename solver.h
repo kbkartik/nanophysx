@@ -82,6 +82,7 @@ inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
 	}
 
 	const ABAScratch scratch = prepareABAScratch(articulation);
+	updateArticulationLinkCfm(articulation, scratch);
 	state.jointDrives = prepareImplicitDrive(articulation, dt, scratch);
 	state.jointLimits = prepareJointLimits(articulation, scratch);
 	state.jointVelocityLimits = prepareJointVelocityLimits(articulation, scratch);

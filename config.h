@@ -27,6 +27,9 @@ static constexpr int SOLVER_VELOCITY_ITERATIONS = 1;
 static constexpr float MAX_CONTACT_IMPULSE = 0.15f;
 static constexpr float JOINT_LIMIT_ERP = 0.8f;
 static constexpr float DEFAULT_MAX_JOINT_VELOCITY = 100.0f;
+// NanoSim uses meters, so PhysX's inverse length scale is one.
+// Contact CFM changes the pinch trajectory and may require controller retuning.
+static constexpr float ARTICULATION_CFM_SCALE = 0.025f;
 
 // Contact manifold persistence
 static constexpr float CONTACT_MATCH_DISTANCE = 0.0005f;

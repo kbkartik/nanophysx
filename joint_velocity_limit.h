@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <vector>
 
@@ -28,6 +29,7 @@ inline float preScaleJointVelocitiesToLimits(Articulation& articulation) {
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			const float maximumVelocity = joint.maxJointVelocity[localDof];
 			const float velocityMagnitude = std::abs(joint.qd[localDof]);
+			assert(maximumVelocity >= 0.0f);
 			if (joint.dofLocked[localDof] || !std::isfinite(maximumVelocity)
 				|| maximumVelocity < 0.0f || velocityMagnitude == 0.0f) {
 				continue;
@@ -53,6 +55,7 @@ inline JointVelocityLimitState prepareJointVelocityLimits(
 		const Joint& joint = articulation.links[linkId].joint;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			const float maximumVelocity = joint.maxJointVelocity[localDof];
+			assert(maximumVelocity >= 0.0f);
 			if (joint.dofLocked[localDof] || !std::isfinite(maximumVelocity)
 				|| maximumVelocity < 0.0f) {
 				continue;
@@ -71,7 +74,8 @@ inline JointVelocityLimitState prepareJointVelocityLimits(
 			row.linkId = linkId;
 			row.axisInChild = axisInChild;
 			row.maximumVelocity = maximumVelocity;
-			row.reciprocalResponse = 1.0f / axisResponse.response;
+			row.reciprocalResponse =
+				1.0f / (axisResponse.response + jointConstraintCfm(articulation, linkId));
 			row.jointDeltaVelocityPerImpulse = axisResponse.jointDeltaVelocityPerImpulse;
 			state.rows.push_back(row);
 		}

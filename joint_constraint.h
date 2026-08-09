@@ -8,6 +8,15 @@ struct JointAxisImpulseResponse {
 	Eigen::VectorXf jointDeltaVelocityPerImpulse;
 };
 
+inline float jointConstraintCfm(const Articulation& articulation, int linkId) {
+	const Link& child = articulation.links[linkId];
+	float cfm = child.cfm;
+	if (child.joint.parentLink >= 0) {
+		cfm = std::max(cfm, articulation.links[child.joint.parentLink].cfm);
+	}
+	return cfm;
+}
+
 inline float jointAxisRelativeVelocity(
 	const Articulation& articulation, int linkId, const Vec3& axisInChild) {
 	const Link& child = articulation.links[linkId];

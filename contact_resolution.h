@@ -98,6 +98,12 @@ inline float defaultMaxContactImpulse(const ContactBody& bodyA, const ContactBod
 	return std::min(bodyMaxContactImpulse(bodyA), bodyMaxContactImpulse(bodyB));
 }
 
+inline float bodyCfm(const ContactBody& body) {
+	return body.type == ContactBodyType::ArticulationLink
+		? body.articulation->links[body.linkId].cfm
+		: 0.0f;
+}
+
 // Compute point-level effective inverse mass matrices.
 
 inline Mat3 computeRigidBodyEffectiveMass(const RigidBody& body, const Vec3& pointWorld) {
@@ -125,6 +131,10 @@ inline Mat3 computeRigidBodyEffectiveMass(const RigidBody& body, const Vec3& poi
 
 inline float effectiveInvMassAlong(const Mat3& effectiveInvMassMatrix, const Vec3& direction) {
 	return dot(direction, effectiveInvMassMatrix * direction);
+}
+
+inline float contactConstraintResponseAlong(const ContactPoint& contact, const Vec3& direction) {
+	return effectiveInvMassAlong(contact.effectiveInvMassMatrixWorld, direction) + contact.cfm;
 }
 
 inline Mat3 computeArticulationLinkEffectiveMass(
@@ -204,8 +214,9 @@ inline void prepareContactPoint(ContactPoint& contact,
 	const Mat3 K = computeBodyEffectiveMass(contact.bodyA, contact.pointWorld)
 		+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld);
 	contact.effectiveInvMassMatrixWorld = K;
+	contact.cfm = std::max(bodyCfm(contact.bodyA), bodyCfm(contact.bodyB));
 
-	contact.effectiveInvMassNormal = effectiveInvMassAlong(K, contact.normalWorld);
+	contact.effectiveInvMassNormal = contactConstraintResponseAlong(contact, contact.normalWorld);
 
 	// Baumgarte turns penetration depth into a target separating velocity. The
 	// slop prevents tiny overlaps from generating jittery correction impulses.
@@ -277,8 +288,7 @@ inline Vec3 updateFrictionLambda(ContactPoint& contact,
 	}
 
 	const Vec3 velocityWorld = relativeContactVelocityWorld(contact);
-	const Mat3& K = contact.effectiveInvMassMatrixWorld;
-	const float tangentEffectiveInvMass = effectiveInvMassAlong(K, tangentWorld);
+	const float tangentEffectiveInvMass = contactConstraintResponseAlong(contact, tangentWorld);
 
 	float deltaLambda = 0.0f;
 	if (tangentEffectiveInvMass > MIN_EFFECTIVE_INVERSE_MASS) {
