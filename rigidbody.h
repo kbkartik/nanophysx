@@ -1,16 +1,19 @@
 #pragma once
 
 #include <cmath>
+#include <vector>
 
 #include "config.h"
+#include "convex_shape.h"
 #include "spatial_math.h"
 
-// Physical and box-collision properties shared by free rigid bodies and
-// articulated links. Their runtime pose and velocity state remains separate.
+// Physical and collision properties shared by free bodies and articulated links.
+// Their runtime pose and velocity state remains separate.
 struct BodyProperties {
 	float mass = 0.0f;				  // units: kg
 	Mat3 inertiaBody = Mat3::Zero();  // units: kg*m^2
-	Vec3 halfExtents = Vec3::Zero();  // units: m
+	Vec3 halfExtents = Vec3::Zero();  // Legacy SAT box, units: m
+	std::vector<ConvexShape> collisionShapes;
 	ContactMaterial material;
 	float maxContactImpulse = 0.0f;	 // units: N*s
 };
@@ -20,6 +23,7 @@ inline BodyProperties makeBoxBodyProperties(float mass, const Vec3& halfExtents)
 	BodyProperties properties;
 	properties.mass = mass;
 	properties.halfExtents = halfExtents;
+	properties.collisionShapes.push_back(makeBoxCollisionShape(halfExtents));
 	properties.inertiaBody(0, 0) =
 		mass * (halfExtents.y() * halfExtents.y() + halfExtents.z() * halfExtents.z()) / 3.0f;
 	properties.inertiaBody(1, 1) =

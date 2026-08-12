@@ -6,6 +6,7 @@
 #include "config.h"
 #include "contact_manifold.h"
 #include "contact_resolution.h"
+#include "convex_collision_pipeline.h"
 #include "joint_drive.h"
 #include "joint_limit.h"
 #include "joint_velocity_limit.h"
@@ -218,7 +219,11 @@ inline Eigen::VectorXf stepArticulationBoxGroundPGS(ContactManifoldCache& manifo
 	std::vector<CollisionCandidatePair> candidatePairs;
 	generateArticulationBoxGroundCandidatePairs(&articulation, &box, candidatePairs);
 	contacts.clear();
-	generateCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
+	if (settings.collisionPipeline == CollisionPipeline::Convex) {
+		generateConvexCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
+	} else {
+		generateCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
+	}
 	const PGSSolveResult solveResult =
 		solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs, &box);
 

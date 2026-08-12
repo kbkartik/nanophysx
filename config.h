@@ -114,6 +114,11 @@ inline ContactMaterial combineContactMaterials(const ContactMaterial& a, const C
 	return combined;
 }
 
+enum class CollisionPipeline {
+	BoxSat,
+	Convex,
+};
+
 // Complete runtime physics cadence and solver configuration for one simulation.
 // Task geometry, actuator properties, rewards, and reset ranges are owned elsewhere.
 struct SimulationSettings {
@@ -121,6 +126,7 @@ struct SimulationSettings {
 	int environmentDecimation = ENVIRONMENT_DECIMATION;
 	Eigen::Vector3f gravity = Eigen::Vector3f(0.0f, 0.0f, GRAVITY_ACCELERATION);
 	float rigidBodyMomentumDampingRate = RIGID_BODY_MOMENTUM_DAMPING_RATE;
+	CollisionPipeline collisionPipeline = CollisionPipeline::BoxSat;
 	PGSSolverSettings pgs;
 	ContactManifoldSettings contactManifold;
 	ContactMaterial groundMaterial;
@@ -133,6 +139,10 @@ struct SimulationSettings {
 // Collision and solver numerical tolerances
 static constexpr float POINT_INSIDE_OBB_TOLERANCE = 1.0e-4f;
 static constexpr float MIN_SAT_AXIS_SQUARED_NORM = 1.0e-12f;
+static constexpr float CONVEX_COLLISION_DISTANCE_TOLERANCE = 1.0e-6f;
+static constexpr float CONVEX_COLLISION_FACE_TOLERANCE = 1.0e-5f;
+static constexpr int GJK_MAX_ITERATIONS = 32;
+static constexpr int EPA_MAX_ITERATIONS = 64;
 static constexpr float MIN_TANGENT_SQUARED_NORM = 1.0e-4f;
 static constexpr float MIN_EFFECTIVE_INVERSE_MASS = 1.0e-8f;
 static constexpr float MIN_JOINT_INERTIA = 1.0e-6f;
