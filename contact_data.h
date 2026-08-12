@@ -40,7 +40,9 @@ struct ContactPoint {
 	Vec3 tangent0World = Vec3(1.0f, 0.0f, 0.0f);
 	Vec3 tangent1World = Vec3(0.0f, 1.0f, 0.0f);
 
-	float penetration = 0.0f;  // units: m
+	float separation = 0.0f;	// Positive gap, negative overlap, units: m.
+	float restDistance = 0.0f;	// Combined shape rest offsets, units: m.
+	float penetration = 0.0f;	// Overlap relative to restDistance, units: m.
 
 	// PGS stores accumulated impulses so each iteration can clamp the total and
 	// apply only the delta. Units: N*s.
@@ -58,13 +60,15 @@ struct ContactPoint {
 	float effectiveInvMassNormal = 0.0f;
 	float cfm = 0.0f;  // Added to articulation-involving row responses.
 
-	// Bias terms are target velocities: normal bias corrects penetration, while
-	// friction bias pulls persistent anchors together in the tangent plane.
+	// Bias terms are target velocities: normal bias corrects penetration or
+	// limits approach to the rest distance, while friction bias pulls persistent
+	// anchors together in the tangent plane.
 	// Units: m/s.
 	float bias = 0.0f;
 	// Restitution is computed once from the pre-solver closing velocity. Position
-	// iterations use bounce for fast impacts and penetration bias otherwise.
-	// Velocity iterations retain only the bounce target.
+	// iterations use bounce for fast impacts and normal bias otherwise. Velocity
+	// iterations remove positive penetration correction but retain bounce or the
+	// permitted closing velocity of a separated contact.
 	float restitutionTargetVelocity = 0.0f;
 	float normalTargetVelocity = 0.0f;
 	float frictionBias0 = 0.0f;
@@ -84,6 +88,8 @@ struct CachedContactPoint {
 	Vec3 normalLocalB = Vec3(0.0f, 0.0f, 1.0f);
 	Vec3 pointWorld = Vec3::Zero();	 // units: m
 
+	float separation = 0.0f;		  // units: m
+	float restDistance = 0.0f;		  // units: m
 	float penetration = 0.0f;		  // units: m
 	float cachedNormalLambda = 0.0f;  // units: N*s
 	int lifetime = 0;

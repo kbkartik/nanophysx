@@ -21,6 +21,9 @@ static constexpr float RESTITUTION_VELOCITY_THRESHOLD = 2.0f;
 static constexpr float BAUMGARTE = 0.4f;
 // PhysX stores maximum depenetration velocity per body. NanoSim uses one global value.
 static constexpr float MAX_DEPENETRATION_VELOCITY = 3.0f;
+// Each body shape contributes this much to the distance where contacts begin.
+static constexpr float SHAPE_CONTACT_OFFSET = 0.00025f;
+static constexpr float SHAPE_REST_OFFSET = 0.0f;
 // The rounded fingertips need this allowance to avoid over-correcting
 // the opposing pinch. Smaller tested allowances displaced the grounded cube.
 static constexpr float PENETRATION_SLOP = 0.001f;

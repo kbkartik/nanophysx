@@ -41,6 +41,7 @@ inline ContactPoint makeConvexContactPoint(const ContactBody& bodyA,
 	const ContactBody& bodyB,
 	const ContactMaterial& materialA,
 	const ContactMaterial& materialB,
+	float restDistance,
 	const ContactCandidate& candidate) {
 	ContactPoint contact;
 	contact.bodyA = bodyA;
@@ -50,7 +51,9 @@ inline ContactPoint makeConvexContactPoint(const ContactBody& bodyA,
 	contact.pointWorld = candidate.pointAWorld;
 	contact.pointBWorld = candidate.pointBWorld;
 	contact.normalWorld = candidate.normalWorld;
-	contact.penetration = std::max(-candidate.separation, 0.0f);
+	contact.separation = candidate.separation;
+	contact.restDistance = restDistance;
+	contact.penetration = std::max(restDistance - candidate.separation, 0.0f);
 	return contact;
 }
 
@@ -64,10 +67,13 @@ inline int generateBodyPairContacts(
 	for (const ConvexShape& shapeA : propertiesA.collisionShapes) {
 		for (const ConvexShape& shapeB : propertiesB.collisionShapes) {
 			std::vector<ContactCandidate> candidates;
-			generateConvexContactCandidates(shapeA, poseA, shapeB, poseB, 0.0f, candidates);
+			const float contactDistance = shapeA.contactOffset + shapeB.contactOffset;
+			const float restDistance = shapeA.restOffset + shapeB.restOffset;
+			generateConvexContactCandidates(
+				shapeA, poseA, shapeB, poseB, contactDistance, candidates);
 			for (const ContactCandidate& candidate : candidates) {
 				contacts.push_back(makeConvexContactPoint(
-					bodyA, bodyB, propertiesA.material, propertiesB.material, candidate));
+					bodyA, bodyB, propertiesA.material, propertiesB.material, restDistance, candidate));
 				++numAdded;
 			}
 		}
@@ -85,10 +91,10 @@ inline int generateGroundContacts(const ContactBody& body,
 	for (const ConvexShape& shape : properties.collisionShapes) {
 		std::vector<ContactCandidate> candidates;
 		generateConvexPlaneContactCandidates(
-			shape, pose, Vec3(0.0f, 0.0f, 1.0f), 0.0f, 0.0f, candidates);
+			shape, pose, Vec3(0.0f, 0.0f, 1.0f), 0.0f, shape.contactOffset, candidates);
 		for (const ContactCandidate& candidate : candidates) {
 			contacts.push_back(makeConvexContactPoint(
-				body, ground, properties.material, groundMaterial, candidate));
+				body, ground, properties.material, groundMaterial, shape.restOffset, candidate));
 			++numAdded;
 		}
 	}

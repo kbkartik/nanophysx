@@ -20,7 +20,8 @@ contact/friction limits, and applying only the impulse delta immediately.
 
 The manifold layer in contact_manifold.h builds on this file by preserving
 lambdas between frames for warm starting. This file intentionally keeps the core
-row math direct and visible.
+row math direct and visible. Signed separation lets contacts inside the
+contact-offset shell approach their rest distance without hovering.
 
 Mini glossary:
 - normalLambda: accumulated normal impulse. PGS updates totals, then applies
@@ -219,19 +220,26 @@ inline void prepareContactPoint(ContactPoint& contact,
 
 	contact.effectiveInvMassNormal = contactConstraintResponseAlong(contact, contact.normalWorld);
 
-	// Baumgarte turns penetration depth into a target separating velocity. The
-	// slop prevents tiny overlaps from generating jittery correction impulses.
+	// Penetrating contacts use Baumgarte correction. Separated contacts inside
+	// the contact-offset shell may close only as far as the rest distance.
 	if (dt > 0.0f) {
-		const float penetrationBias =
-			baumgarte * std::max(contact.penetration - penetrationSlop, 0.0f) / dt;
-		contact.bias = std::min(penetrationBias, maximumDepenetrationVelocity);
+		if (contact.separation < contact.restDistance) {
+			const float penetrationBias =
+				baumgarte * std::max(contact.penetration - penetrationSlop, 0.0f) / dt;
+			contact.bias = std::min(penetrationBias, maximumDepenetrationVelocity);
+		} else {
+			contact.bias = -(contact.separation - contact.restDistance) / dt;
+		}
 	} else {
 		contact.bias = 0.0f;
 	}
 
 	const float preSolverNormalVelocity = dot(velocityA - velocityB, contact.normalWorld);
-	const bool bounceActive =
-		contact.restitution > 0.0f && preSolverNormalVelocity < -restitutionVelocityThreshold;
+	const bool reachesRestDistance = contact.separation <= contact.restDistance
+		|| (dt > 0.0f
+			&& contact.separation - contact.restDistance + dt * preSolverNormalVelocity < 0.0f);
+	const bool bounceActive = contact.restitution > 0.0f && reachesRestDistance
+		&& preSolverNormalVelocity < -restitutionVelocityThreshold;
 	contact.restitutionTargetVelocity =
 		bounceActive ? -contact.restitution * preSolverNormalVelocity : 0.0f;
 	contact.normalTargetVelocity = bounceActive ? contact.restitutionTargetVelocity : contact.bias;

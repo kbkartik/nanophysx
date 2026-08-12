@@ -17,6 +17,8 @@ struct ConvexShape {
 	float halfLength = 0.0f;
 	float radius = 0.0f;
 	float margin = 0.0f;
+	float contactOffset = SHAPE_CONTACT_OFFSET;
+	float restOffset = SHAPE_REST_OFFSET;
 };
 
 inline ConvexShape makeBoxCollisionShape(

@@ -116,7 +116,9 @@ inline void solvePGSIteration(ContactManifoldCache& manifolds,
 
 inline void beginVelocityPhase(std::vector<ContactPoint>& contacts, PGSSolveState& state) {
 	for (ContactPoint& contact : contacts) {
-		contact.normalTargetVelocity = contact.restitutionTargetVelocity;
+		contact.normalTargetVelocity = contact.restitutionTargetVelocity > 0.0f
+			? contact.restitutionTargetVelocity
+			: std::min(contact.bias, 0.0f);
 	}
 	for (FrictionAnchorSolverRow& row : state.frictionRows) {
 		row.contact.frictionBias0 = 0.0f;

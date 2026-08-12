@@ -154,6 +154,8 @@ inline CachedContactPoint makeCachedContactPoint(const ContactPoint& contact) {
 	cached.localPointB = bodyLocalPoint(contact.bodyB, bodyBPointWorld);
 	cached.normalLocalB = normalizedOrZero(bodyLocalVector(contact.bodyB, contact.normalWorld));
 	cached.pointWorld = contact.pointWorld;
+	cached.separation = contact.separation;
+	cached.restDistance = contact.restDistance;
 	cached.penetration = contact.penetration;
 	cached.cachedNormalLambda = contact.normalLambda;
 	cached.lifetime = 0;
@@ -227,7 +229,8 @@ inline bool refreshCachedContactPoint(
 	}
 
 	point.pointWorld = pointAWorld;
-	point.penetration = std::max(-separation, 0.0f);
+	point.separation = separation;
+	point.penetration = std::max(point.restDistance - separation, 0.0f);
 	return true;
 }
 
@@ -247,6 +250,8 @@ inline ContactPoint makeContactPointFromCached(const ContactManifold& manifold,
 	contact.pointWorld = point.pointWorld;
 	contact.pointBWorld = bodyWorldPoint(manifold.bodyB, point.localPointB);
 	contact.normalWorld = normalizedOrZero(bodyWorldVector(manifold.bodyB, point.normalLocalB));
+	contact.separation = point.separation;
+	contact.restDistance = point.restDistance;
 	contact.penetration = point.penetration;
 	contact.normalLambda = point.cachedNormalLambda * warmStartFactor;
 	contact.cacheManifoldIndex = manifoldIndex;
@@ -1061,6 +1066,8 @@ struct ContactManifoldCache {
 
 			CachedContactPoint& point = manifold.points[contact.cachePointIndex];
 			point.cachedNormalLambda = contact.normalLambda;
+			point.separation = contact.separation;
+			point.restDistance = contact.restDistance;
 			point.penetration = contact.penetration;
 			point.pointWorld = contact.pointWorld;
 			point.normalLocalB =
