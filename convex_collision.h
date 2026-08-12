@@ -28,20 +28,9 @@ inline Vec3 convexCoreSupportLocal(const ConvexShape& shape, const Vec3& directi
 		return Vec3(0.0f, 0.0f, directionLocal.z() >= 0.0f ? shape.halfLength : -shape.halfLength);
 	}
 
-	if (shape.coreType == ConvexCoreType::Box) {
-		return Vec3(directionLocal.x() >= 0.0f ? shape.halfExtents.x() : -shape.halfExtents.x(),
-			directionLocal.y() >= 0.0f ? shape.halfExtents.y() : -shape.halfExtents.y(),
-			directionLocal.z() >= 0.0f ? shape.halfExtents.z() : -shape.halfExtents.z());
-	}
-
-	Vec3 radial(directionLocal.x(), directionLocal.y(), 0.0f);
-	if (radial.squaredNorm() <= MIN_NORMALIZED_VECTOR_SQUARED_NORM) {
-		radial = Vec3(shape.radius, 0.0f, 0.0f);
-	} else {
-		radial *= shape.radius / radial.norm();
-	}
-	radial.z() = directionLocal.z() >= 0.0f ? shape.halfLength : -shape.halfLength;
-	return radial;
+	return Vec3(directionLocal.x() >= 0.0f ? shape.halfExtents.x() : -shape.halfExtents.x(),
+		directionLocal.y() >= 0.0f ? shape.halfExtents.y() : -shape.halfExtents.y(),
+		directionLocal.z() >= 0.0f ? shape.halfExtents.z() : -shape.halfExtents.z());
 }
 
 inline Vec3 convexCoreSupportWorld(
@@ -612,7 +601,7 @@ inline ConvexContactFeature convexContactFeature(
 			localPoints[1] = Vec3(0.0f, 0.0f, -shape.halfLength);
 			feature.count = 2;
 		}
-	} else if (shape.coreType == ConvexCoreType::Box) {
+	} else {
 		for (int axis = 0; axis < 3 && feature.count == 0; ++axis) {
 			const int tangent0 = (axis + 1) % 3;
 			const int tangent1 = (axis + 2) % 3;
@@ -655,20 +644,6 @@ inline ConvexContactFeature convexContactFeature(
 				feature.count = 2;
 			}
 		}
-	} else if (std::abs(outwardLocal.z()) > 0.99f && shape.radius > 0.0f) {
-		const float sign = outwardLocal.z() >= 0.0f ? 1.0f : -1.0f;
-		normalLocal = Vec3(0.0f, 0.0f, sign);
-		localPoints[0] = Vec3(shape.radius, 0.0f, sign * shape.halfLength);
-		localPoints[1] = Vec3(0.0f, shape.radius, sign * shape.halfLength);
-		localPoints[2] = Vec3(-shape.radius, 0.0f, sign * shape.halfLength);
-		localPoints[3] = Vec3(0.0f, -shape.radius, sign * shape.halfLength);
-		feature.count = 4;
-	} else if (std::abs(outwardLocal.z()) < 0.14f && shape.halfLength > 0.0f) {
-		normalLocal = normalizedOrZero(Vec3(outwardLocal.x(), outwardLocal.y(), 0.0f));
-		const Vec3 radial = shape.radius * normalLocal;
-		localPoints[0] = radial + Vec3(0.0f, 0.0f, shape.halfLength);
-		localPoints[1] = radial + Vec3(0.0f, 0.0f, -shape.halfLength);
-		feature.count = 2;
 	}
 
 	feature.normalWorld = rotate(pose.q, normalLocal);

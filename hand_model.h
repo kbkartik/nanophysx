@@ -32,17 +32,11 @@ static constexpr float THUMB_PROXIMAL_MASS = 0.19f;
 static constexpr float THUMB_DISTAL_MASS = 0.19f;
 
 static constexpr float INDEX_PROXIMAL_HALF_WIDTH = 0.0045f;
-static constexpr float INDEX_PROXIMAL_HALF_DEPTH = 0.005f;
 static constexpr float INDEX_MIDDLE_HALF_WIDTH = 0.004f;
-static constexpr float INDEX_MIDDLE_HALF_DEPTH = 0.0045f;
 static constexpr float INDEX_DISTAL_HALF_WIDTH = 0.0035f;
-static constexpr float INDEX_DISTAL_HALF_DEPTH = 0.004f;
 static constexpr float THUMB_METACARPAL_HALF_WIDTH = 0.0055f;
-static constexpr float THUMB_METACARPAL_HALF_DEPTH = 0.006f;
 static constexpr float THUMB_PROXIMAL_HALF_WIDTH = 0.005f;
-static constexpr float THUMB_PROXIMAL_HALF_DEPTH = 0.0055f;
 static constexpr float THUMB_DISTAL_HALF_WIDTH = 0.0045f;
-static constexpr float THUMB_DISTAL_HALF_DEPTH = 0.005f;
 
 // Canonical optimistic actuation for learning, not a sim-to-real specification.
 // The implicit drive is deliberately strong but damped enough that a full-range
@@ -124,12 +118,10 @@ constexpr int HAND_THUMB_BRANCH_LAST_LINK = 7;
 inline const Vec3 HAND_INDEX_TIP_LOCAL_POINT(0.0f, 0.0f, -0.5f * INDEX_DISTAL_LENGTH);
 inline const Vec3 HAND_THUMB_TIP_LOCAL_POINT(0.0f, 0.0f, -0.5f * THUMB_DISTAL_LENGTH);
 
-inline Link makeHandLink(float mass, float length, float halfWidth, float halfDepth) {
+inline Link makeHandLink(float mass, float length, float radius) {
 	Link link;
-	link.properties = makeBoxBodyProperties(mass, Vec3(halfWidth, halfDepth, 0.5f * length));
-	// Keep box inertia. Collision and visualization use a capsule.
-	link.properties.collisionShapes[0] =
-		makeCapsuleCollisionShape(std::max(0.5f * length - halfWidth, 0.0f), halfWidth);
+	link.properties =
+		makeCapsuleBodyProperties(mass, std::max(0.5f * length - radius, 0.0f), radius);
 	return link;
 }
 
@@ -169,10 +161,8 @@ inline ArticulationTree makeRightHandTree() {
 	const Vec3 indexDistalHalfDown(0.0f, 0.0f, -0.5f * INDEX_DISTAL_LENGTH);
 
 	// Index DIP joint.
-	TreeLink indexDistal{makeHandLink(INDEX_DISTAL_MASS,
-							 INDEX_DISTAL_LENGTH,
-							 INDEX_DISTAL_HALF_WIDTH,
-							 INDEX_DISTAL_HALF_DEPTH),
+	TreeLink indexDistal{
+		makeHandLink(INDEX_DISTAL_MASS, INDEX_DISTAL_LENGTH, INDEX_DISTAL_HALF_WIDTH),
 		makeHandRevoluteJoint(hingeAxis,
 			indexMiddleHalfDown,
 			indexDistalHalfDown,
@@ -180,10 +170,8 @@ inline ArticulationTree makeRightHandTree() {
 			INDEX_DIP_FLEXION_UPPER),
 		{}};
 	// Index PIP joint.
-	TreeLink indexMiddle{makeHandLink(INDEX_MIDDLE_MASS,
-							 INDEX_MIDDLE_LENGTH,
-							 INDEX_MIDDLE_HALF_WIDTH,
-							 INDEX_MIDDLE_HALF_DEPTH),
+	TreeLink indexMiddle{
+		makeHandLink(INDEX_MIDDLE_MASS, INDEX_MIDDLE_LENGTH, INDEX_MIDDLE_HALF_WIDTH),
 		makeHandRevoluteJoint(hingeAxis,
 			indexProximalHalfDown,
 			indexMiddleHalfDown,
@@ -191,10 +179,8 @@ inline ArticulationTree makeRightHandTree() {
 			INDEX_PIP_FLEXION_UPPER),
 		{indexDistal}};
 	// Index MCP flexion joint.
-	TreeLink indexRoot{makeHandLink(INDEX_PROXIMAL_MASS,
-						   INDEX_PROXIMAL_LENGTH,
-						   INDEX_PROXIMAL_HALF_WIDTH,
-						   INDEX_PROXIMAL_HALF_DEPTH),
+	TreeLink indexRoot{
+		makeHandLink(INDEX_PROXIMAL_MASS, INDEX_PROXIMAL_LENGTH, INDEX_PROXIMAL_HALF_WIDTH),
 		makeHandRevoluteJoint(hingeAxis,
 			Vec3::Zero(),
 			indexProximalHalfDown,
@@ -214,10 +200,8 @@ inline ArticulationTree makeRightHandTree() {
 	const Vec3 thumbProximalHalfDown(0.0f, 0.0f, -0.5f * THUMB_PROXIMAL_LENGTH);
 	const Vec3 thumbDistalHalfDown(0.0f, 0.0f, -0.5f * THUMB_DISTAL_LENGTH);
 	// Thumb IP joint.
-	TreeLink thumbDistal{makeHandLink(THUMB_DISTAL_MASS,
-							 THUMB_DISTAL_LENGTH,
-							 THUMB_DISTAL_HALF_WIDTH,
-							 THUMB_DISTAL_HALF_DEPTH),
+	TreeLink thumbDistal{
+		makeHandLink(THUMB_DISTAL_MASS, THUMB_DISTAL_LENGTH, THUMB_DISTAL_HALF_WIDTH),
 		makeHandRevoluteJoint(hingeAxis,
 			thumbProximalHalfDown,
 			thumbDistalHalfDown,
@@ -225,10 +209,8 @@ inline ArticulationTree makeRightHandTree() {
 			THUMB_IP_FLEXION_UPPER),
 		{}};
 	// Thumb MCP flexion joint.
-	TreeLink thumbProximal{makeHandLink(THUMB_PROXIMAL_MASS,
-							   THUMB_PROXIMAL_LENGTH,
-							   THUMB_PROXIMAL_HALF_WIDTH,
-							   THUMB_PROXIMAL_HALF_DEPTH),
+	TreeLink thumbProximal{
+		makeHandLink(THUMB_PROXIMAL_MASS, THUMB_PROXIMAL_LENGTH, THUMB_PROXIMAL_HALF_WIDTH),
 		makeHandRevoluteJoint(hingeAxis,
 			thumbMetacarpalHalfDown,
 			thumbProximalHalfDown,
@@ -236,10 +218,8 @@ inline ArticulationTree makeRightHandTree() {
 			THUMB_MCP_FLEXION_UPPER),
 		{thumbDistal}};
 	// Thumb CMC flexion joint.
-	TreeLink thumbRoot{makeHandLink(THUMB_METACARPAL_MASS,
-						   THUMB_METACARPAL_LENGTH,
-						   THUMB_METACARPAL_HALF_WIDTH,
-						   THUMB_METACARPAL_HALF_DEPTH),
+	TreeLink thumbRoot{
+		makeHandLink(THUMB_METACARPAL_MASS, THUMB_METACARPAL_LENGTH, THUMB_METACARPAL_HALF_WIDTH),
 		makeHandRevoluteJoint(hingeAxis,
 			Vec3::Zero(),
 			thumbMetacarpalHalfDown,

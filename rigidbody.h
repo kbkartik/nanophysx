@@ -32,6 +32,31 @@ inline BodyProperties makeBoxBodyProperties(float mass, const Vec3& halfExtents)
 	return properties;
 }
 
+// Create the physical properties of a uniform capsule aligned with local z.
+inline BodyProperties makeCapsuleBodyProperties(float mass, float halfLength, float radius) {
+	BodyProperties properties;
+	properties.mass = mass;
+	properties.collisionShapes.push_back(makeCapsuleCollisionShape(halfLength, radius));
+
+	constexpr float pi = 3.14159265358979323846f;
+	const float radiusSquared = radius * radius;
+	const float cylinderVolume = 2.0f * pi * radiusSquared * halfLength;
+	const float capsVolume = 4.0f * pi * radiusSquared * radius / 3.0f;
+	const float density = mass / (cylinderVolume + capsVolume);
+	const float cylinderMass = density * cylinderVolume;
+	const float capsMass = density * capsVolume;
+
+	const float transverseInertia =
+		cylinderMass * (0.25f * radiusSquared + halfLength * halfLength / 3.0f)
+		+ capsMass * (0.4f * radiusSquared + 0.75f * halfLength * radius + halfLength * halfLength);
+	properties.inertiaBody(0, 0) = transverseInertia;
+	properties.inertiaBody(1, 1) = transverseInertia;
+	properties.inertiaBody(2, 2) =
+		0.5f * cylinderMass * radiusSquared + 0.4f * capsMass * radiusSquared;
+	properties.maxContactImpulse = MAX_CONTACT_IMPULSE;
+	return properties;
+}
+
 /*
 RigidBody follows Baraff's "Rigid Body Simulation I" state layout:
 
