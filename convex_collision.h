@@ -592,16 +592,6 @@ inline ConvexWitness computeConvexWitnessWorld(const ConvexShape& shapeA,
 	return witness;
 }
 
-inline ConvexWitness computeConvexWitness(const ConvexShape& shapeA,
-	const Transform3& bodyPoseA,
-	const ConvexShape& shapeB,
-	const Transform3& bodyPoseB) {
-	return computeConvexWitnessWorld(shapeA,
-		composeTransforms(bodyPoseA, shapeA.localPose),
-		shapeB,
-		composeTransforms(bodyPoseB, shapeB.localPose));
-}
-
 struct ConvexContactFeature {
 	std::array<Vec3, 4> points;
 	Vec3 normalWorld = Vec3::Zero();

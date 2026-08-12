@@ -12,7 +12,6 @@
 struct BodyProperties {
 	float mass = 0.0f;				  // units: kg
 	Mat3 inertiaBody = Mat3::Zero();  // units: kg*m^2
-	Vec3 halfExtents = Vec3::Zero();  // Legacy SAT box, units: m
 	std::vector<ConvexShape> collisionShapes;
 	ContactMaterial material;
 	float maxContactImpulse = 0.0f;	 // units: N*s
@@ -22,7 +21,6 @@ struct BodyProperties {
 inline BodyProperties makeBoxBodyProperties(float mass, const Vec3& halfExtents) {
 	BodyProperties properties;
 	properties.mass = mass;
-	properties.halfExtents = halfExtents;
 	properties.collisionShapes.push_back(makeBoxCollisionShape(halfExtents));
 	properties.inertiaBody(0, 0) =
 		mass * (halfExtents.y() * halfExtents.y() + halfExtents.z() * halfExtents.z()) / 3.0f;

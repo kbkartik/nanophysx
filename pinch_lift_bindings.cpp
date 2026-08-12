@@ -105,6 +105,7 @@ py::dict readVisualizationState(const NanoPinchLiftCore& core) {
 		if (link.isVirtual) {
 			continue;
 		}
+		const ConvexShape& shape = link.properties.collisionShapes[0];
 		positions[3 * physicalLink] = link.poseWorld.p.x();
 		positions[3 * physicalLink + 1] = link.poseWorld.p.y();
 		positions[3 * physicalLink + 2] = link.poseWorld.p.z();
@@ -112,9 +113,9 @@ py::dict readVisualizationState(const NanoPinchLiftCore& core) {
 		orientations[4 * physicalLink + 1] = link.poseWorld.q.x();
 		orientations[4 * physicalLink + 2] = link.poseWorld.q.y();
 		orientations[4 * physicalLink + 3] = link.poseWorld.q.z();
-		halfExtents[3 * physicalLink] = link.properties.halfExtents.x();
-		halfExtents[3 * physicalLink + 1] = link.properties.halfExtents.y();
-		halfExtents[3 * physicalLink + 2] = link.properties.halfExtents.z();
+		halfExtents[3 * physicalLink] = shape.margin;
+		halfExtents[3 * physicalLink + 1] = shape.margin;
+		halfExtents[3 * physicalLink + 2] = shape.halfLength + shape.margin;
 		++physicalLink;
 	}
 
@@ -125,7 +126,7 @@ py::dict readVisualizationState(const NanoPinchLiftCore& core) {
 	state["link_half_extents"] = linkHalfExtents;
 	state["cube_position"] = arrayFromVec3(core.cube.position);
 	state["cube_orientation"] = arrayFromQuat(core.cube.orientation);
-	state["cube_half_extents"] = arrayFromVec3(core.cube.properties.halfExtents);
+	state["cube_half_extents"] = arrayFromVec3(core.cube.properties.collisionShapes[0].halfExtents);
 	return state;
 }
 
@@ -171,7 +172,7 @@ py::dict readModelAndSettings(const NanoPinchLiftCore& core) {
 	model["base_position"] = arrayFromVec3(core.hand.basePoseWorld.p);
 	model["base_orientation"] = arrayFromQuat(core.hand.basePoseWorld.q);
 	model["cube_mass"] = core.cube.properties.mass;
-	model["cube_half_extents"] = arrayFromVec3(core.cube.properties.halfExtents);
+	model["cube_half_extents"] = arrayFromVec3(core.cube.properties.collisionShapes[0].halfExtents);
 	model["cube_nominal_position"] = arrayFromVec3(
 		Vec3(CUBE_NOMINAL_POSITION_X, CUBE_NOMINAL_POSITION_Y, CUBE_NOMINAL_POSITION_Z));
 

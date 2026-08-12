@@ -104,7 +104,7 @@ struct NanoPinchLiftCore {
 			const Vec3 cubePositionAtContact = cube.position;
 			const Quat cubeOrientationAtContact = cube.orientation;
 			const Eigen::VectorXf driveImpulses =
-				stepArticulationBoxGroundPGS(manifolds, hand, cube, contacts, settings);
+				stepPGS(manifolds, hand, cube, contacts, settings);
 			++stepResult.physicsSubsteps;
 			if (!finitePinchLiftHandState(hand) || !finitePinchLiftCubeState(cube)
 				|| !finitePinchLiftContactTelemetry(contacts) || !driveImpulses.allFinite()) {

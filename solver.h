@@ -6,7 +6,6 @@
 #include "config.h"
 #include "contact_manifold.h"
 #include "contact_resolution.h"
-#include "convex_collision_pipeline.h"
 #include "joint_drive.h"
 #include "joint_limit.h"
 #include "joint_velocity_limit.h"
@@ -187,20 +186,20 @@ inline PGSSolveResult solvePGSConstraints(ContactManifoldCache& manifolds,
 	return result;
 }
 
-// Advance one articulation and one rigid box on the ground.
+// Advance one articulation and one rigid body on the ground.
 // Integrate velocities before PGS constraints and poses afterward.
-inline Eigen::VectorXf stepArticulationBoxGroundPGS(ContactManifoldCache& manifolds,
+inline Eigen::VectorXf stepPGS(ContactManifoldCache& manifolds,
 	Articulation& articulation,
-	RigidBody& box,
+	RigidBody& rigidBody,
 	std::vector<ContactPoint>& contacts,
 	const SimulationSettings& settings = {}) {
 	const float dt = settings.physicsDt;
 	const Vec3& gravity = settings.gravity;
 	manifolds.settings = settings.contactManifold;
 	preScaleJointVelocitiesToLimits(articulation);
-	box.updateDerivedQuantities();
+	rigidBody.updateDerivedQuantities();
 
-	box.applyForce(box.properties.mass * gravity);
+	rigidBody.applyForce(rigidBody.properties.mass * gravity);
 	Eigen::VectorXf appliedForces = Eigen::VectorXf::Zero(articulation.dofCount());
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
@@ -213,28 +212,24 @@ inline Eigen::VectorXf stepArticulationBoxGroundPGS(ContactManifoldCache& manifo
 	const Eigen::VectorXf accelerations =
 		forwardDynamicsABA(articulation, appliedForces, gravity, scratch);
 	articulation.integrateJointVelocities(accelerations, dt);
-	box.integrateVelocities(dt, settings.rigidBodyMomentumDampingRate);
+	rigidBody.integrateVelocities(dt, settings.rigidBodyMomentumDampingRate);
 	articulation.updateKinematics();
 
 	std::vector<CollisionCandidatePair> candidatePairs;
-	generateArticulationBoxGroundCandidatePairs(&articulation, &box, candidatePairs);
+	generateCandidatePairs(&articulation, &rigidBody, candidatePairs);
 	contacts.clear();
-	if (settings.collisionPipeline == CollisionPipeline::Convex) {
-		generateConvexCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
-	} else {
-		generateCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
-	}
+	generateCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
 	const PGSSolveResult solveResult =
-		solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs, &box);
+		solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs, &rigidBody);
 
 	// Integrate positions with position phase velocities, not velocity phase velocities.
 	articulation.integrateJointPositions(dt, solveResult.postPositionPhaseJointVelocities);
-	box.integratePose(dt,
+	rigidBody.integratePose(dt,
 		solveResult.postPositionPhaseLinearVelocity,
 		solveResult.postPositionPhaseAngularVelocity);
 	articulation.updateKinematics();
 
-	box.clearAccumulators();
+	rigidBody.clearAccumulators();
 	for (Link& link : articulation.links) {
 		Joint& joint = link.joint;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {

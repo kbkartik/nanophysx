@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 
 #include "articulation.h"
@@ -126,6 +127,9 @@ inline const Vec3 HAND_THUMB_TIP_LOCAL_POINT(0.0f, 0.0f, -0.5f * THUMB_DISTAL_LE
 inline Link makeHandLink(float mass, float length, float halfWidth, float halfDepth) {
 	Link link;
 	link.properties = makeBoxBodyProperties(mass, Vec3(halfWidth, halfDepth, 0.5f * length));
+	// Keep box inertia. Collision and visualization use a capsule.
+	link.properties.collisionShapes[0] =
+		makeCapsuleCollisionShape(std::max(0.5f * length - halfWidth, 0.0f), halfWidth);
 	return link;
 }
 

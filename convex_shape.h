@@ -47,17 +47,3 @@ inline ConvexShape makeCylinderCollisionShape(
 	shape.radius = radius;
 	return shape;
 }
-
-inline ConvexShape makeRoundedCylinderCollisionShape(
-	float halfLength, float radius, float roundingRadius, const Transform3& localPose = {}) {
-	ConvexShape shape = makeCylinderCollisionShape(halfLength, radius, localPose);
-	shape.margin = roundingRadius;
-	return shape;
-}
-
-inline Transform3 composeTransforms(const Transform3& parent, const Transform3& local) {
-	Transform3 world;
-	world.p = transformPoint(parent, local.p);
-	world.q = (parent.q * local.q).normalized();
-	return world;
-}
