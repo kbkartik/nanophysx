@@ -63,22 +63,17 @@ inline int generateBodyPairContacts(
 	const BodyProperties& propertiesB = collisionBodyProperties(bodyB);
 	const Transform3 poseA = collisionBodyPose(bodyA);
 	const Transform3 poseB = collisionBodyPose(bodyB);
-	int numAdded = 0;
-	for (const ConvexShape& shapeA : propertiesA.collisionShapes) {
-		for (const ConvexShape& shapeB : propertiesB.collisionShapes) {
-			std::vector<ContactCandidate> candidates;
-			const float contactDistance = shapeA.contactOffset + shapeB.contactOffset;
-			const float restDistance = shapeA.restOffset + shapeB.restOffset;
-			generateConvexContactCandidates(
-				shapeA, poseA, shapeB, poseB, contactDistance, candidates);
-			for (const ContactCandidate& candidate : candidates) {
-				contacts.push_back(makeConvexContactPoint(
-					bodyA, bodyB, propertiesA.material, propertiesB.material, restDistance, candidate));
-				++numAdded;
-			}
-		}
+	const ConvexShape& shapeA = propertiesA.collisionShape;
+	const ConvexShape& shapeB = propertiesB.collisionShape;
+	std::vector<ContactCandidate> candidates;
+	const float contactDistance = shapeA.contactOffset + shapeB.contactOffset;
+	const float restDistance = shapeA.restOffset + shapeB.restOffset;
+	generateConvexContactCandidates(shapeA, poseA, shapeB, poseB, contactDistance, candidates);
+	for (const ContactCandidate& candidate : candidates) {
+		contacts.push_back(makeConvexContactPoint(
+			bodyA, bodyB, shapeA.material, shapeB.material, restDistance, candidate));
 	}
-	return numAdded;
+	return static_cast<int>(candidates.size());
 }
 
 inline int generateGroundContacts(const ContactBody& body,
@@ -87,18 +82,15 @@ inline int generateGroundContacts(const ContactBody& body,
 	const BodyProperties& properties = collisionBodyProperties(body);
 	const Transform3 pose = collisionBodyPose(body);
 	const ContactBody ground = makeStaticContactBody();
-	int numAdded = 0;
-	for (const ConvexShape& shape : properties.collisionShapes) {
-		std::vector<ContactCandidate> candidates;
-		generateConvexPlaneContactCandidates(
-			shape, pose, Vec3(0.0f, 0.0f, 1.0f), 0.0f, shape.contactOffset, candidates);
-		for (const ContactCandidate& candidate : candidates) {
-			contacts.push_back(makeConvexContactPoint(
-				body, ground, properties.material, groundMaterial, shape.restOffset, candidate));
-			++numAdded;
-		}
+	const ConvexShape& shape = properties.collisionShape;
+	std::vector<ContactCandidate> candidates;
+	generateConvexPlaneContactCandidates(
+		shape, pose, Vec3(0.0f, 0.0f, 1.0f), 0.0f, shape.contactOffset, candidates);
+	for (const ContactCandidate& candidate : candidates) {
+		contacts.push_back(makeConvexContactPoint(
+			body, ground, shape.material, groundMaterial, shape.restOffset, candidate));
 	}
-	return numAdded;
+	return static_cast<int>(candidates.size());
 }
 
 inline int generateArticulationSelfCollisionCandidatePairs(

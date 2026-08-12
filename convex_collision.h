@@ -1028,19 +1028,19 @@ inline int generateConvexContactCandidates(const ConvexShape& shapeA,
 	float contactDistance,
 	std::vector<ContactCandidate>& contacts) {
 	const int startCount = static_cast<int>(contacts.size());
-	const Transform3 poseA = composeTransforms(bodyPoseA, shapeA.localPose);
-	const Transform3 poseB = composeTransforms(bodyPoseB, shapeB.localPose);
 	if (shapeA.coreType == ConvexCoreType::Segment && shapeB.coreType == ConvexCoreType::Segment) {
 		return generateCapsuleCapsuleCandidates(
-			shapeA, poseA, shapeB, poseB, contactDistance, contacts);
+			shapeA, bodyPoseA, shapeB, bodyPoseB, contactDistance, contacts);
 	}
 
-	const ConvexWitness witness = computeConvexWitnessWorld(shapeA, poseA, shapeB, poseB);
+	const ConvexWitness witness = computeConvexWitnessWorld(shapeA, bodyPoseA, shapeB, bodyPoseB);
 	if (!witness.valid || witness.separation > contactDistance) {
 		return 0;
 	}
-	const ConvexContactFeature featureA = convexContactFeature(shapeA, poseA, -witness.normalWorld);
-	const ConvexContactFeature featureB = convexContactFeature(shapeB, poseB, witness.normalWorld);
+	const ConvexContactFeature featureA =
+		convexContactFeature(shapeA, bodyPoseA, -witness.normalWorld);
+	const ConvexContactFeature featureB =
+		convexContactFeature(shapeB, bodyPoseB, witness.normalWorld);
 	clipContactFeatures(featureA, featureB, witness, contactDistance, contacts);
 	return static_cast<int>(contacts.size()) - startCount;
 }
@@ -1052,16 +1052,15 @@ inline int generateConvexPlaneContactCandidates(const ConvexShape& shapeA,
 	float contactDistance,
 	std::vector<ContactCandidate>& contacts) {
 	const int startCount = static_cast<int>(contacts.size());
-	const Transform3 poseA = composeTransforms(bodyPoseA, shapeA.localPose);
 	const Vec3 normal = normalizedOrZero(planeNormal);
-	const Vec3 corePoint = convexCoreSupportWorld(shapeA, poseA, -normal);
+	const Vec3 corePoint = convexCoreSupportWorld(shapeA, bodyPoseA, -normal);
 	const Vec3 pointA = corePoint - normal * shapeA.margin;
 	const float separation = dot(pointA, normal) - planeOffset;
 	if (separation > contactDistance) {
 		return 0;
 	}
 
-	const ConvexContactFeature feature = convexContactFeature(shapeA, poseA, -normal);
+	const ConvexContactFeature feature = convexContactFeature(shapeA, bodyPoseA, -normal);
 	if (feature.count == 0) {
 		appendContactCandidate(
 			contacts, pointA, pointA - normal * separation, normal, contactDistance);

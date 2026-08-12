@@ -105,7 +105,7 @@ py::dict readVisualizationState(const NanoPinchLiftCore& core) {
 		if (link.isVirtual) {
 			continue;
 		}
-		const ConvexShape& shape = link.properties.collisionShapes[0];
+		const ConvexShape& shape = link.properties.collisionShape;
 		positions[3 * physicalLink] = link.poseWorld.p.x();
 		positions[3 * physicalLink + 1] = link.poseWorld.p.y();
 		positions[3 * physicalLink + 2] = link.poseWorld.p.z();
@@ -126,7 +126,7 @@ py::dict readVisualizationState(const NanoPinchLiftCore& core) {
 	state["link_half_extents"] = linkHalfExtents;
 	state["cube_position"] = arrayFromVec3(core.cube.position);
 	state["cube_orientation"] = arrayFromQuat(core.cube.orientation);
-	state["cube_half_extents"] = arrayFromVec3(core.cube.properties.collisionShapes[0].halfExtents);
+	state["cube_half_extents"] = arrayFromVec3(core.cube.properties.collisionShape.halfExtents);
 	return state;
 }
 
@@ -154,6 +154,14 @@ py::dict contactMaterialSettings(const ContactMaterial& material) {
 	return result;
 }
 
+py::dict shapeContactProperties(const ConvexShape& shape) {
+	py::dict result;
+	result["material"] = contactMaterialSettings(shape.material);
+	result["contact_offset"] = shape.contactOffset;
+	result["rest_offset"] = shape.restOffset;
+	return result;
+}
+
 py::dict readModelAndSettings(const NanoPinchLiftCore& core) {
 	py::dict model;
 	model["dof_count"] = activeDofCount(core.hand);
@@ -172,7 +180,7 @@ py::dict readModelAndSettings(const NanoPinchLiftCore& core) {
 	model["base_position"] = arrayFromVec3(core.hand.basePoseWorld.p);
 	model["base_orientation"] = arrayFromQuat(core.hand.basePoseWorld.q);
 	model["cube_mass"] = core.cube.properties.mass;
-	model["cube_half_extents"] = arrayFromVec3(core.cube.properties.collisionShapes[0].halfExtents);
+	model["cube_half_extents"] = arrayFromVec3(core.cube.properties.collisionShape.halfExtents);
 	model["cube_nominal_position"] = arrayFromVec3(
 		Vec3(CUBE_NOMINAL_POSITION_X, CUBE_NOMINAL_POSITION_Y, CUBE_NOMINAL_POSITION_Z));
 
@@ -184,14 +192,14 @@ py::dict readModelAndSettings(const NanoPinchLiftCore& core) {
 		}
 		py::dict properties;
 		properties["link_id"] = linkId;
-		properties["material"] = contactMaterialSettings(link.properties.material);
+		properties["shape"] = shapeContactProperties(link.properties.collisionShape);
 		properties["maximum_contact_impulse"] = link.properties.maxContactImpulse;
 		handLinkContactProperties.append(properties);
 	}
 	model["hand_link_contact_properties"] = handLinkContactProperties;
 
 	py::dict cubeContactProperties;
-	cubeContactProperties["material"] = contactMaterialSettings(core.cube.properties.material);
+	cubeContactProperties["shape"] = shapeContactProperties(core.cube.properties.collisionShape);
 	cubeContactProperties["maximum_contact_impulse"] = core.cube.properties.maxContactImpulse;
 	model["cube_contact_properties"] = cubeContactProperties;
 

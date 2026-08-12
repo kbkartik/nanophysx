@@ -71,13 +71,6 @@ inline Vec3 transformPoint(const Transform3& t, const Vec3& x) {
 	return t.p + rotate(t.q, x);
 }
 
-inline Transform3 composeTransforms(const Transform3& parent, const Transform3& local) {
-	Transform3 world;
-	world.p = transformPoint(parent, local.p);
-	world.q = (parent.q * local.q).normalized();
-	return world;
-}
-
 inline Mat3 skew(const Vec3& v) {
 	Mat3 s = Mat3::Zero();
 	s(0, 1) = -v.z();

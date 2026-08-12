@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cmath>
-#include <vector>
 
 #include "config.h"
 #include "convex_shape.h"
@@ -12,8 +11,7 @@
 struct BodyProperties {
 	float mass = 0.0f;				  // units: kg
 	Mat3 inertiaBody = Mat3::Zero();  // units: kg*m^2
-	std::vector<ConvexShape> collisionShapes;
-	ContactMaterial material;
+	ConvexShape collisionShape;
 	float maxContactImpulse = 0.0f;	 // units: N*s
 };
 
@@ -21,7 +19,7 @@ struct BodyProperties {
 inline BodyProperties makeBoxBodyProperties(float mass, const Vec3& halfExtents) {
 	BodyProperties properties;
 	properties.mass = mass;
-	properties.collisionShapes.push_back(makeBoxCollisionShape(halfExtents));
+	properties.collisionShape = makeBoxCollisionShape(halfExtents);
 	properties.inertiaBody(0, 0) =
 		mass * (halfExtents.y() * halfExtents.y() + halfExtents.z() * halfExtents.z()) / 3.0f;
 	properties.inertiaBody(1, 1) =
@@ -36,7 +34,7 @@ inline BodyProperties makeBoxBodyProperties(float mass, const Vec3& halfExtents)
 inline BodyProperties makeCapsuleBodyProperties(float mass, float halfLength, float radius) {
 	BodyProperties properties;
 	properties.mass = mass;
-	properties.collisionShapes.push_back(makeCapsuleCollisionShape(halfLength, radius));
+	properties.collisionShape = makeCapsuleCollisionShape(halfLength, radius);
 
 	constexpr float pi = 3.14159265358979323846f;
 	const float radiusSquared = radius * radius;

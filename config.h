@@ -76,7 +76,7 @@ enum class MaterialCombineMode {
 	Maximum = 3,
 };
 
-// Surface properties carried by each collidable body or link.
+// Surface properties carried by each collision shape or static boundary.
 struct ContactMaterial {
 	float staticFriction = STATIC_FRICTION;
 	float dynamicFriction = DYNAMIC_FRICTION;
