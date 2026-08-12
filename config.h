@@ -2,6 +2,7 @@
 
 #include <Eigen/Core>
 #include <algorithm>
+#include <stdexcept>
 
 // Internal units unless stated otherwise:
 // distance m, mass kg, time s, angle rad, force N, torque N*m, and impulse N*s.
@@ -100,6 +101,11 @@ inline float combineMaterialValue(float a, float b, MaterialCombineMode mode) {
 }
 
 inline ContactMaterial combineContactMaterials(const ContactMaterial& a, const ContactMaterial& b) {
+	if (a.restitution < 0.0f || b.restitution < 0.0f) {
+		throw std::invalid_argument(
+			"negative restitution requires compliant contacts, which nanoSim does not support");
+	}
+
 	ContactMaterial combined;
 	combined.frictionCombineMode =
 		combineMaterialMode(a.frictionCombineMode, b.frictionCombineMode);
