@@ -71,6 +71,8 @@ struct Joint {
 	std::array<float, MaxJointDofs> qd = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> qdd = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> tau = {0.0f, 0.0f, 0.0f};
+	// Reflected joint inertia, units: kg*m^2 for rotational DOFs.
+	std::array<float, MaxJointDofs> armature = {};
 
 	// Drive/limit units: targetQ and limits rad, targetQd rad/s,
 	// kp N*m/rad, kd N*m*s/rad, driveMaxForce N*m, and maxJointVelocity rad/s.

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
+#include <cmath>
 #include <stdexcept>
 #include <vector>
 
@@ -31,9 +33,9 @@ struct LinkABAScratch {
 	SpatialMat parentToChildMotion = SpatialMat::Zero();  // pseudocode: _i X_h
 	JointSpatialVectors projectedInertia = {
 		SpatialVec::Zero(), SpatialVec::Zero(), SpatialVec::Zero()};  // Ihat_i_A * s_i
-	JointMatrix jointInertia = JointMatrix::Zero();					  // s_i^T Ihat_i_A s_i
-	JointMatrix inverseJointInertia = JointMatrix::Zero();			  // inv(s_i^T Ihat_i_A s_i)
-	SpatialMat jointProjection = SpatialMat::Identity();  // 1 - Ihat_i_A S_i D_i^-1 S_i^T
+	JointMatrix jointInertia = JointMatrix::Zero();			// D_i = S_i^T Ihat_i_A S_i + armature
+	JointMatrix inverseJointInertia = JointMatrix::Zero();	// inv(D_i)
+	SpatialMat jointProjection = SpatialMat::Identity();	// 1 - Ihat_i_A S_i D_i^-1 S_i^T
 };
 
 // Temporary intermediate values computed from the current joint poses and inertias.
@@ -72,7 +74,7 @@ struct LinkImpulseResponseBasis {
 	}
 };
 
-// Compute one joint's Ihat_i_A s_i, s_i^T Ihat_i_A s_i, inverse, and reduction.
+// Compute one joint's Ihat_i_A S_i, D_i, inverse, and reduction.
 inline void prepareJointABATerms(
 	const Articulation& articulation, int linkId, LinkABAScratch& linkScratch) {
 	const Joint& joint = articulation.links[linkId].joint;
@@ -90,11 +92,15 @@ inline void prepareJointABATerms(
 		linkScratch.projectedInertia[row] = fullProjectedInertia[row];
 	}
 
-	// Build s_i^T Ihat_i_A s_i and its lock-aware solver copy.
+	// Build D_i = S_i^T Ihat_i_A S_i + armature and its lock-aware solver copy.
 	for (int row = 0; row < joint.dofCount(); ++row) {
 		for (int column = 0; column < joint.dofCount(); ++column) {
 			linkScratch.jointInertia(row, column) = spatialDotProduct(
 				spatialTranspose(joint.motionSubspace(row)), fullProjectedInertia[column]);
+			if (row == column) {
+				assert(std::isfinite(joint.armature[row]) && joint.armature[row] >= 0.0f);
+				linkScratch.jointInertia(row, column) += joint.armature[row];
+			}
 			if (!joint.dofLocked[row] && !joint.dofLocked[column]) {
 				solverJointInertia(row, column) = linkScratch.jointInertia(row, column);
 			}
@@ -171,7 +177,7 @@ inline JointVector multiplyJointMatrix(
 	return result;
 }
 
-// Compute Ihat_i_A * s_i * inv(s_i^T Ihat_i_A s_i) * v.
+// Compute Ihat_i_A * S_i * inv(D_i) * v.
 inline SpatialVec jointSpaceVectorToProjectedForce(
 	const LinkABAScratch& linkScratch, const JointVector& jointVector, int dofCount) {
 	const JointVector coefficients =
