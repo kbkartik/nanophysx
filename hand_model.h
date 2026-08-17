@@ -42,10 +42,15 @@ static constexpr float THUMB_DISTAL_HALF_WIDTH = 0.0045f;
 // The implicit drive is deliberately strong but damped enough that a full-range
 // target step stays below the joint-speed ceiling at the production timestep.
 // Units: kp N*m/rad, kd N*m*s/rad, drive force N*m, velocity rad/s.
+// Friction effort uses N*m, viscous friction N*m*s/rad, and armature kg*m^2.
 static constexpr float HAND_DRIVE_KP = 30.0f;
 static constexpr float HAND_DRIVE_KD = 2.5f;
 static constexpr float HAND_MAX_DRIVE_FORCE = 2.0f;
 static constexpr float HAND_MAX_JOINT_VELOCITY = 12.0f;
+static constexpr float HAND_STATIC_FRICTION_EFFORT = 0.01f;
+static constexpr float HAND_DYNAMIC_FRICTION_EFFORT = 0.008f;
+static constexpr float HAND_VISCOUS_FRICTION_COEFFICIENT = 0.001f;
+static constexpr float HAND_JOINT_ARMATURE = 1.0e-5f;
 
 constexpr float handDegreesToRadians(float degrees) {
 	return degrees * 0.01745329251994329577f;
@@ -138,6 +143,10 @@ inline void configureHandDof(Joint& joint, int localDof, float lower, float uppe
 	joint.kd[localDof] = HAND_DRIVE_KD;
 	joint.driveMaxForce[localDof] = HAND_MAX_DRIVE_FORCE;
 	joint.maxJointVelocity[localDof] = HAND_MAX_JOINT_VELOCITY;
+	joint.staticFrictionEffort[localDof] = HAND_STATIC_FRICTION_EFFORT;
+	joint.dynamicFrictionEffort[localDof] = HAND_DYNAMIC_FRICTION_EFFORT;
+	joint.viscousFrictionCoefficient[localDof] = HAND_VISCOUS_FRICTION_COEFFICIENT;
+	joint.armature[localDof] = HAND_JOINT_ARMATURE;
 	joint.limitsEnabled[localDof] = true;
 	joint.motorEnabled[localDof] = true;
 	joint.setDofLocked(localDof, false);
