@@ -31,6 +31,24 @@ struct PGSSolveResult {
 	Vec3 postPositionPhaseAngularVelocity = Vec3::Zero();
 };
 
+enum class ContactSolveGroup {
+	Dynamic,
+	Static,
+};
+
+inline ContactSolveGroup contactSolveGroup(const ContactPoint& contact) {
+	return contact.bodyA.type == ContactBodyType::Static
+			|| contact.bodyB.type == ContactBodyType::Static
+		? ContactSolveGroup::Static
+		: ContactSolveGroup::Dynamic;
+}
+
+inline bool sameContactPatch(const ContactPoint& a, const ContactPoint& b) {
+	return a.cacheManifoldIndex >= 0 && a.cacheFrictionPatchIndex >= 0
+		&& a.cacheManifoldIndex == b.cacheManifoldIndex
+		&& a.cacheFrictionPatchIndex == b.cacheFrictionPatchIndex;
+}
+
 inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	float dt,
@@ -50,30 +68,53 @@ inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldC
 	return frictionRows;
 }
 
-inline void solveContactIteration(ContactManifoldCache& manifolds,
+inline void solveFrictionAnchorRow(FrictionAnchorSolverRow& row) {
+	row.staticFrictionBroken = false;
+	const Vec3 deltaFrictionLambda0 = updateFrictionLambda(row.contact,
+		row.contact.tangent0World,
+		row.contact.frictionBias0,
+		row.contact.frictionLambda0,
+		row.staticFrictionBroken);
+	applyContactImpulse(row.contact, deltaFrictionLambda0);
+
+	const Vec3 deltaFrictionLambda1 = updateFrictionLambda(row.contact,
+		row.contact.tangent1World,
+		row.contact.frictionBias1,
+		row.contact.frictionLambda1,
+		row.staticFrictionBroken);
+	applyContactImpulse(row.contact, deltaFrictionLambda1);
+}
+
+inline void solveContactGroup(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
-	std::vector<FrictionAnchorSolverRow>& frictionRows) {
-	for (ContactPoint& contact : contacts) {
-		const float deltaLambda = updateNormalLambda(contact);
-		applyContactImpulse(contact, contact.normalWorld * deltaLambda);
-	}
+	std::vector<FrictionAnchorSolverRow>& frictionRows,
+	ContactSolveGroup group) {
+	int patchStart = 0;
+	while (patchStart < static_cast<int>(contacts.size())) {
+		int patchEnd = patchStart + 1;
+		while (patchEnd < static_cast<int>(contacts.size())
+			&& sameContactPatch(contacts[patchStart], contacts[patchEnd])) {
+			++patchEnd;
+		}
 
-	manifolds.refreshFrictionAnchorNormalLambdas(frictionRows, contacts);
-	for (FrictionAnchorSolverRow& row : frictionRows) {
-		row.staticFrictionBroken = false;
-		const Vec3 deltaFrictionLambda0 = updateFrictionLambda(row.contact,
-			row.contact.tangent0World,
-			row.contact.frictionBias0,
-			row.contact.frictionLambda0,
-			row.staticFrictionBroken);
-		applyContactImpulse(row.contact, deltaFrictionLambda0);
+		const ContactPoint& firstContact = contacts[patchStart];
+		if (contactSolveGroup(firstContact) == group) {
+			for (int contactIndex = patchStart; contactIndex < patchEnd; ++contactIndex) {
+				ContactPoint& contact = contacts[contactIndex];
+				const float deltaLambda = updateNormalLambda(contact);
+				applyContactImpulse(contact, contact.normalWorld * deltaLambda);
+			}
 
-		const Vec3 deltaFrictionLambda1 = updateFrictionLambda(row.contact,
-			row.contact.tangent1World,
-			row.contact.frictionBias1,
-			row.contact.frictionLambda1,
-			row.staticFrictionBroken);
-		applyContactImpulse(row.contact, deltaFrictionLambda1);
+			for (FrictionAnchorSolverRow& row : frictionRows) {
+				if (row.manifoldIndex == firstContact.cacheManifoldIndex
+					&& row.patchIndex == firstContact.cacheFrictionPatchIndex) {
+					manifolds.refreshFrictionAnchorNormalLambda(row, contacts);
+					solveFrictionAnchorRow(row);
+				}
+			}
+		}
+
+		patchStart = patchEnd;
 	}
 }
 
@@ -107,10 +148,12 @@ inline void solvePGSIteration(ContactManifoldCache& manifolds,
 	float dt,
 	bool velocityIteration,
 	const PGSSolverSettings& settings) {
-	solveContactIteration(manifolds, contacts, state.frictionRows);
+	// PhysX grasping order applies joint targets before dynamic and static contacts.
 	solveImplicitDriveIteration(articulation, state.jointDrives);
 	solveJointLimitIteration(
 		articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
+	solveContactGroup(manifolds, contacts, state.frictionRows, ContactSolveGroup::Dynamic);
+	solveContactGroup(manifolds, contacts, state.frictionRows, ContactSolveGroup::Static);
 	solveJointVelocityLimitIteration(articulation, state.jointVelocityLimits);
 }
 

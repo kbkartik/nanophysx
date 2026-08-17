@@ -78,7 +78,6 @@ struct ContactPoint {
 	int cacheManifoldIndex = -1;
 	int cachePointIndex = -1;
 	int cacheFrictionPatchIndex = -1;
-	int cacheFrictionAnchorIndex = -1;
 };
 
 // Persistent normal-contact memory for one body-pair anchor.

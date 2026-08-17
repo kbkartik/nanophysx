@@ -894,10 +894,7 @@ inline void clipContactFeatures(const ConvexContactFeature& featureA,
 		appendSingleWitnessCandidate(witness, contactDistance, contacts);
 		return;
 	}
-	const int outputCount = std::min(static_cast<int>(clipped.size()), 4);
-	for (int index = 0; index < outputCount; ++index) {
-		const int clippedIndex = index * static_cast<int>(clipped.size()) / outputCount;
-		const Eigen::Vector2f& point = clipped[clippedIndex];
+	for (const Eigen::Vector2f& point : clipped) {
 		const Vec3 tangentPoint = tangent0 * point.x() + tangent1 * point.y();
 		const Vec3 pointA = tangentPoint + witness.normalWorld * planeA;
 		const Vec3 pointB = tangentPoint + witness.normalWorld * planeB;
