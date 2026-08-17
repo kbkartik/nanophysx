@@ -207,13 +207,13 @@ inline void prepareContactPoint(ContactPoint& contact,
 	float maximumDepenetrationVelocity = MAX_DEPENETRATION_VELOCITY) {
 	// Tangents are rebuilt during preparation so they can follow current
 	// relative motion while staying orthogonal to the collision normal.
-	const Vec3 velocityA = bodyPointVelocityWorld(contact.bodyA, contact.pointWorld);
+	const Vec3 velocityA = bodyPointVelocityWorld(contact.bodyA, contact.pointAWorld);
 	const Vec3 velocityB = bodyPointVelocityWorld(contact.bodyB, contact.pointBWorld);
 	contact.normalWorld = normalizedOrZero(contact.normalWorld);
 	buildWorldTangents(
 		contact.normalWorld, velocityA - velocityB, contact.tangent0World, contact.tangent1World);
 
-	const Mat3 K = computeBodyEffectiveMass(contact.bodyA, contact.pointWorld)
+	const Mat3 K = computeBodyEffectiveMass(contact.bodyA, contact.pointAWorld)
 		+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld);
 	contact.effectiveInvMassMatrixWorld = K;
 	contact.cfm = std::max(bodyCfm(contact.bodyA), bodyCfm(contact.bodyB));
@@ -246,7 +246,7 @@ inline void prepareContactPoint(ContactPoint& contact,
 }
 
 inline Vec3 relativeContactVelocityWorld(const ContactPoint& contact) {
-	const Vec3 velocityA = bodyPointVelocityWorld(contact.bodyA, contact.pointWorld);
+	const Vec3 velocityA = bodyPointVelocityWorld(contact.bodyA, contact.pointAWorld);
 	const Vec3 velocityB = bodyPointVelocityWorld(contact.bodyB, contact.pointBWorld);
 	return velocityA - velocityB;
 }
@@ -346,7 +346,7 @@ inline void applyBodyImpulse(ContactBody& body, const Vec3& pointWorld, const Ve
 }
 
 inline void applyContactImpulse(ContactPoint& contact, const Vec3& impulseWorld) {
-	applyBodyImpulse(contact.bodyA, contact.pointWorld, impulseWorld);
+	applyBodyImpulse(contact.bodyA, contact.pointAWorld, impulseWorld);
 	applyBodyImpulse(contact.bodyB, contact.pointBWorld, -impulseWorld);
 }
 

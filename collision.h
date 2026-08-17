@@ -48,7 +48,7 @@ inline ContactPoint makeConvexContactPoint(const ContactBody& bodyA,
 	contact.bodyB = bodyB;
 	contact.maxNormalImpulse = defaultMaxContactImpulse(bodyA, bodyB);
 	setContactMaterial(contact, materialA, materialB);
-	contact.pointWorld = candidate.pointAWorld;
+	contact.pointAWorld = candidate.pointAWorld;
 	contact.pointBWorld = candidate.pointBWorld;
 	contact.normalWorld = candidate.normalWorld;
 	contact.separation = candidate.separation;
