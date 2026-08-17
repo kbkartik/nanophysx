@@ -80,6 +80,10 @@ struct Joint {
 	std::array<float, MaxJointDofs> kp = {};
 	std::array<float, MaxJointDofs> kd = {};
 	std::array<float, MaxJointDofs> driveMaxForce = {};
+	// Joint friction units: static/dynamic effort N*m, viscous N*m*s/rad.
+	std::array<float, MaxJointDofs> staticFrictionEffort = {};
+	std::array<float, MaxJointDofs> dynamicFrictionEffort = {};
+	std::array<float, MaxJointDofs> viscousFrictionCoefficient = {};
 	// Negative and NaN values are invalid. Positive infinity disables the limit.
 	std::array<float, MaxJointDofs> maxJointVelocity = {
 		DEFAULT_MAX_JOINT_VELOCITY, DEFAULT_MAX_JOINT_VELOCITY, DEFAULT_MAX_JOINT_VELOCITY};

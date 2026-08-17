@@ -7,18 +7,20 @@
 #include "contact_manifold.h"
 #include "contact_resolution.h"
 #include "joint_drive.h"
+#include "joint_friction.h"
 #include "joint_limit.h"
 #include "joint_velocity_limit.h"
 
 /*
 PGS solves one constraint row at a time and immediately exposes each velocity
 change to the rows that follow. Contact normals, friction anchors, joint drives,
-and joint position/velocity limits therefore share the same iteration loop.
+joint friction, and joint position/velocity limits share the same iteration loop.
 */
 
 struct PGSSolveState {
 	std::vector<FrictionAnchorSolverRow> frictionRows;
 	ImplicitDriveState jointDrives;
+	JointFrictionState jointFriction;
 	JointLimitState jointLimits;
 	JointVelocityLimitState jointVelocityLimits;
 	Eigen::VectorXf velocityBeforeConstraints;
@@ -135,6 +137,7 @@ inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
 	const ABAScratch scratch = prepareABAScratch(articulation);
 	updateArticulationLinkCfm(articulation, scratch);
 	state.jointDrives = prepareImplicitDrive(articulation, dt, scratch);
+	state.jointFriction = prepareJointFriction(articulation, dt, scratch);
 	state.jointLimits = prepareJointLimits(articulation, scratch);
 	state.jointVelocityLimits = prepareJointVelocityLimits(articulation, scratch);
 	state.frictionRows = prepareContactSolve(manifolds, contacts, dt, settings);
@@ -150,6 +153,7 @@ inline void solvePGSIteration(ContactManifoldCache& manifolds,
 	const PGSSolverSettings& settings) {
 	// PhysX grasping order applies joint targets before dynamic and static contacts.
 	solveImplicitDriveIteration(articulation, state.jointDrives);
+	solveJointFrictionIteration(articulation, state.jointFriction);
 	solveJointLimitIteration(
 		articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
 	solveContactGroup(manifolds, contacts, state.frictionRows, ContactSolveGroup::Dynamic);
