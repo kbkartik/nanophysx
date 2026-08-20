@@ -1,10 +1,11 @@
 training:
   seed: 1
-  total_timesteps: 1013760
+  total_timesteps: 1048576
   learning_rate: 0.0003
-  num_envs: 6
-  batch_size: 1536
-  minibatch_size: 192
+  num_envs: 1024
+  num_workers: 4
+  rollout_steps: 32
+  minibatch_size: 4096
   update_epochs: 10
   gamma: 0.99
   gae_lambda: 0.95
@@ -14,18 +15,9 @@ training:
   vf_coef: 0.5
   max_grad_norm: 0.5
   anneal_learning_rate: true
-  run_directory: runs
 
 environment:
-  position_action_scale_degrees:
-    index_mcp_abduction: 10.0
-    index_mcp_flexion: 12.0
-    index_pip_flexion: 14.0
-    index_dip_flexion: 15.0
-    thumb_cmc_opposition: 9.0
-    thumb_cmc_flexion: 18.0
-    thumb_mcp_flexion: 10.0
-    thumb_ip_flexion: 25.0
+  residual_action_coefficient: 0.1
   episode_length_steps: 500
   approach_kernel_width: 0.01
   opposing_surface_tolerance: 0.002

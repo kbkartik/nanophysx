@@ -18,15 +18,12 @@ struct PinchLiftStepResult {
 	float thumbNormalImpulse = 0.0f;
 	Vec3 thumbContactPointCubeLocal = Vec3::Zero();
 	bool simultaneousContact = false;
-	Eigen::VectorXf driveImpulses;
 	Eigen::VectorXf meanSquaredNormalizedDriveEffort;
-	int physicsSubsteps = 0;
 	PinchLiftFailureReason failureReason = PinchLiftFailureReason::None;
 };
 
 inline PinchLiftStepResult emptyPinchLiftStepResult(int dofCount) {
 	PinchLiftStepResult result;
-	result.driveImpulses = Eigen::VectorXf::Zero(dofCount);
 	result.meanSquaredNormalizedDriveEffort = Eigen::VectorXf::Zero(dofCount);
 	return result;
 }
@@ -105,14 +102,12 @@ struct NanoPinchLiftCore {
 			const Quat cubeOrientationAtContact = cube.orientation;
 			const Eigen::VectorXf driveImpulses =
 				stepPGS(manifolds, hand, cube, contacts, settings);
-			++stepResult.physicsSubsteps;
 			if (!finitePinchLiftHandState(hand) || !finitePinchLiftCubeState(cube)
 				|| !finitePinchLiftContactTelemetry(contacts) || !driveImpulses.allFinite()) {
 				stepResult.failureReason = PinchLiftFailureReason::NonFiniteState;
 				break;
 			}
 
-			stepResult.driveImpulses += driveImpulses;
 			for (int dof = 0; dof < driveImpulses.size(); ++dof) {
 				const float maximumImpulse =
 					dofProperties[dof].maximumDriveEffort * settings.physicsDt;
@@ -161,18 +156,13 @@ struct NanoPinchLiftCore {
 		if (completedSubsteps > 0) {
 			stepResult.meanSquaredNormalizedDriveEffort /= static_cast<float>(completedSubsteps);
 		}
-		if (!stepResult.driveImpulses.allFinite()
-			|| !stepResult.meanSquaredNormalizedDriveEffort.allFinite()
+		if (!stepResult.meanSquaredNormalizedDriveEffort.allFinite()
 			|| !stepResult.indexContactPointCubeLocal.allFinite()
 			|| !stepResult.thumbContactPointCubeLocal.allFinite()
 			|| !std::isfinite(stepResult.indexNormalImpulse)
 			|| !std::isfinite(stepResult.thumbNormalImpulse)) {
 			stepResult.failureReason = PinchLiftFailureReason::NonFiniteState;
 		}
-		return stepResult;
-	}
-
-	const PinchLiftStepResult& readStepResult() const {
 		return stepResult;
 	}
 };
