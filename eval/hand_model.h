@@ -116,13 +116,6 @@ static constexpr std::array<int, 3> HAND_INDEX_PHYSICAL_LINKS = {
 	HAND_INDEX_ROOT_LINK, HAND_INDEX_MIDDLE_LINK, HAND_INDEX_DISTAL_LINK};
 static constexpr std::array<int, 3> HAND_THUMB_PHYSICAL_LINKS = {
 	HAND_THUMB_ROOT_LINK, HAND_THUMB_PROXIMAL_LINK, HAND_THUMB_DISTAL_LINK};
-constexpr int HAND_INDEX_BRANCH_FIRST_LINK = 0;
-constexpr int HAND_INDEX_BRANCH_LAST_LINK = 3;
-constexpr int HAND_THUMB_BRANCH_FIRST_LINK = 4;
-constexpr int HAND_THUMB_BRANCH_LAST_LINK = 7;
-inline const Vec3 HAND_INDEX_TIP_LOCAL_POINT(0.0f, 0.0f, -0.5f * INDEX_DISTAL_LENGTH);
-inline const Vec3 HAND_THUMB_TIP_LOCAL_POINT(0.0f, 0.0f, -0.5f * THUMB_DISTAL_LENGTH);
-
 inline Link makeHandLink(float mass, float length, float radius) {
 	Link link;
 	link.properties =
@@ -249,28 +242,6 @@ inline ArticulationTree makeRightHandTree() {
 	return tree;
 }
 
-inline void resetRightHandState(Articulation& hand) {
-	assert(activeDofCount(hand) == HandDofSlots);
-	hand.basePoseWorld = identityTransform3();
-	hand.basePoseWorld.p = Vec3(0.0f, 0.0f, HAND_BASE_HEIGHT);
-
-	const Eigen::Map<const Eigen::VectorXf> defaultPositions(
-		HAND_DEFAULT_JOINT_POSITIONS.data(), HandDofSlots);
-	const Eigen::Map<const Eigen::VectorXf> defaultVelocities(
-		HAND_DEFAULT_JOINT_VELOCITIES.data(), HandDofSlots);
-	setActiveJointState(hand, defaultPositions, defaultVelocities);
-	setActiveDriveTargets(hand, defaultPositions, defaultVelocities);
-
-	for (Link& link : hand.links) {
-		Joint& joint = link.joint;
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			joint.setAcceleration(localDof, 0.0f);
-			joint.setAppliedForce(localDof, 0.0f);
-		}
-	}
-	hand.updateKinematics();
-}
-
 inline Articulation makeRightHand() {
 	Articulation hand;
 	hand.addTree(makeRightHandTree());
@@ -279,10 +250,12 @@ inline Articulation makeRightHand() {
 			hand.selfCollisionLinkPairs.push_back({indexLink, thumbLink});
 		}
 	}
-	resetRightHandState(hand);
+	hand.basePoseWorld.p = Vec3(0.0f, 0.0f, HAND_BASE_HEIGHT);
+	const Eigen::Map<const Eigen::VectorXf> defaultPositions(
+		HAND_DEFAULT_JOINT_POSITIONS.data(), HandDofSlots);
+	const Eigen::Map<const Eigen::VectorXf> defaultVelocities(
+		HAND_DEFAULT_JOINT_VELOCITIES.data(), HandDofSlots);
+	setActiveJointState(hand, defaultPositions, defaultVelocities);
+	setJointPositionTargets(hand, defaultPositions);
 	return hand;
-}
-
-inline Eigen::VectorXf handJointPositions(const Articulation& hand) {
-	return activeJointState(hand).positions;
 }

@@ -2,8 +2,8 @@
 #include <pybind11/pybind11.h>
 
 #include <algorithm>
+#include <array>
 #include <string>
-#include <vector>
 
 #include "pinch_lift_core.h"
 
@@ -31,17 +31,6 @@ py::array_t<float> arrayFromQuat(const Quat& value) {
 	return array;
 }
 
-py::array_t<float> activeDofPropertyArray(
-	const Articulation& hand, float ActiveDofProperties::* member) {
-	const std::vector<ActiveDofProperties> properties = activeDofProperties(hand);
-	py::array_t<float> array(properties.size());
-	float* data = array.mutable_data();
-	for (int i = 0; i < static_cast<int>(properties.size()); ++i) {
-		data[i] = properties[i].*member;
-	}
-	return array;
-}
-
 py::list dofNames() {
 	py::list names;
 	for (const char* name : HAND_DOF_NAMES) {
@@ -50,55 +39,31 @@ py::list dofNames() {
 	return names;
 }
 
-Vec3 linkPointWorld(const Articulation& hand, int linkId, const Vec3& pointLocal) {
-	const Link& link = hand.links[linkId];
-	return link.poseWorld.p + rotate(link.poseWorld.q, pointLocal);
+py::list handPhysicalLinkIds() {
+	py::list linkIds;
+	for (int linkId : HAND_INDEX_PHYSICAL_LINKS) {
+		linkIds.append(linkId);
+	}
+	for (int linkId : HAND_THUMB_PHYSICAL_LINKS) {
+		linkIds.append(linkId);
+	}
+	return linkIds;
 }
 
-py::array_t<float> physicalLinkPositions(const Articulation& hand) {
+py::array_t<float> handLinkHalfExtents() {
+	const std::array<Vec3, HandPhysicalLinkCount> halfExtents = {
+		Vec3(INDEX_PROXIMAL_HALF_WIDTH, INDEX_PROXIMAL_HALF_WIDTH, 0.5f * INDEX_PROXIMAL_LENGTH),
+		Vec3(INDEX_MIDDLE_HALF_WIDTH, INDEX_MIDDLE_HALF_WIDTH, 0.5f * INDEX_MIDDLE_LENGTH),
+		Vec3(INDEX_DISTAL_HALF_WIDTH, INDEX_DISTAL_HALF_WIDTH, 0.5f * INDEX_DISTAL_LENGTH),
+		Vec3(THUMB_METACARPAL_HALF_WIDTH,
+			THUMB_METACARPAL_HALF_WIDTH,
+			0.5f * THUMB_METACARPAL_LENGTH),
+		Vec3(THUMB_PROXIMAL_HALF_WIDTH, THUMB_PROXIMAL_HALF_WIDTH, 0.5f * THUMB_PROXIMAL_LENGTH),
+		Vec3(THUMB_DISTAL_HALF_WIDTH, THUMB_DISTAL_HALF_WIDTH, 0.5f * THUMB_DISTAL_LENGTH)};
 	py::array_t<float> values({HandPhysicalLinkCount, 3});
 	float* data = values.mutable_data();
-	int physicalLink = 0;
-	for (const Link& link : hand.links) {
-		if (link.isVirtual) {
-			continue;
-		}
-		std::copy(link.poseWorld.p.data(), link.poseWorld.p.data() + 3, data + 3 * physicalLink);
-		++physicalLink;
-	}
-	return values;
-}
-
-py::array_t<float> physicalLinkOrientations(const Articulation& hand) {
-	py::array_t<float> values({HandPhysicalLinkCount, 4});
-	float* data = values.mutable_data();
-	int physicalLink = 0;
-	for (const Link& link : hand.links) {
-		if (link.isVirtual) {
-			continue;
-		}
-		data[4 * physicalLink] = link.poseWorld.q.w();
-		data[4 * physicalLink + 1] = link.poseWorld.q.x();
-		data[4 * physicalLink + 2] = link.poseWorld.q.y();
-		data[4 * physicalLink + 3] = link.poseWorld.q.z();
-		++physicalLink;
-	}
-	return values;
-}
-
-py::array_t<float> physicalLinkHalfExtents(const Articulation& hand) {
-	py::array_t<float> values({HandPhysicalLinkCount, 3});
-	float* data = values.mutable_data();
-	int physicalLink = 0;
-	for (const Link& link : hand.links) {
-		if (link.isVirtual) {
-			continue;
-		}
-		const ConvexShape& shape = link.properties.collisionShape;
-		data[3 * physicalLink] = shape.margin;
-		data[3 * physicalLink + 1] = shape.margin;
-		data[3 * physicalLink + 2] = shape.halfLength + shape.margin;
-		++physicalLink;
+	for (int link = 0; link < HandPhysicalLinkCount; ++link) {
+		std::copy(halfExtents[link].data(), halfExtents[link].data() + 3, data + 3 * link);
 	}
 	return values;
 }
@@ -124,22 +89,88 @@ Eigen::VectorXf checkedFloatVector(
 	return values;
 }
 
-void controlStepFromPython(
-	NanoPinchLiftCore& core, const py::array& targetPositions, const py::array& targetVelocities) {
-	const int dofCount = activeDofCount(core.hand);
+void setJointPositionTargetsFromPython(Articulation& hand, const py::array& targetPositions) {
+	const int dofCount = activeDofCount(hand);
 	const Eigen::VectorXf positions =
 		checkedFloatVector(targetPositions, dofCount, "target_positions");
-	const Eigen::VectorXf velocities =
-		checkedFloatVector(targetVelocities, dofCount, "target_velocities");
+	setJointPositionTargets(hand, positions);
+}
+
+void setJointStateFromPython(
+	Articulation& hand, const py::array& positionsArray, const py::array& velocitiesArray) {
+	const int dofCount = activeDofCount(hand);
+	const Eigen::VectorXf positions = checkedFloatVector(positionsArray, dofCount, "positions");
+	const Eigen::VectorXf velocities = checkedFloatVector(velocitiesArray, dofCount, "velocities");
+	setActiveJointState(hand, positions, velocities);
+}
+
+void checkLinkId(const Articulation& hand, int linkId) {
+	if (linkId < 0 || linkId >= hand.linkCount()) {
+		throw py::value_error("link_id is out of range");
+	}
+}
+
+py::tuple linkPoseFromPython(const Articulation& hand, int linkId) {
+	checkLinkId(hand, linkId);
+	const Transform3 pose = linkPose(hand, linkId);
+	return py::make_tuple(arrayFromVec3(pose.p), arrayFromQuat(pose.q));
+}
+
+py::array_t<float> linkPointWorldFromPython(
+	const Articulation& hand, int linkId, const py::array& pointLocalArray) {
+	checkLinkId(hand, linkId);
+	const Eigen::VectorXf point = checkedFloatVector(pointLocalArray, 3, "point_local");
+	return arrayFromVec3(linkPointWorld(hand, linkId, point));
+}
+
+Quat checkedQuaternion(const py::array& array, const char* argumentName) {
+	const Eigen::VectorXf values = checkedFloatVector(array, 4, argumentName);
+	const Quat quaternion(values(0), values(1), values(2), values(3));
+	if (quaternion.squaredNorm() == 0.0f) {
+		throw py::value_error(std::string(argumentName) + " must have nonzero length");
+	}
+	return quaternion;
+}
+
+void setRigidBodyStateFromPython(RigidBody& body,
+	const py::array& positionArray,
+	const py::array& orientationArray,
+	const py::array& linearVelocityArray,
+	const py::array& angularVelocityArray) {
+	const Eigen::VectorXf position = checkedFloatVector(positionArray, 3, "position");
+	const Quat orientation = checkedQuaternion(orientationArray, "orientation");
+	const Eigen::VectorXf linearVelocity =
+		checkedFloatVector(linearVelocityArray, 3, "linear_velocity");
+	const Eigen::VectorXf angularVelocity =
+		checkedFloatVector(angularVelocityArray, 3, "angular_velocity");
+	Transform3 pose = identityTransform3();
+	pose.p = position;
+	pose.q = orientation;
+	setRigidBodyState(body, pose, linearVelocity, angularVelocity);
+}
+
+StepStatus stepFromPython(NanoPinchLiftCore& core, int substeps) {
+	if (substeps < 1) {
+		throw py::value_error("substeps must be positive");
+	}
 	py::gil_scoped_release release;
-	core.controlStep(positions, velocities);
+	for (int substep = 0; substep < substeps; ++substep) {
+		const StepStatus status = core.step();
+		if (status != StepStatus::Ok) {
+			return status;
+		}
+	}
+	return StepStatus::Ok;
 }
 
 PYBIND11_MODULE(_nano_pinch_lift, module) {
 	module.doc() = "NanoSim pinch and lift physics binding";
+	module.attr("hand_dof_names") = dofNames();
+	module.attr("hand_physical_link_ids") = handPhysicalLinkIds();
+	module.attr("hand_link_half_extents") = handLinkHalfExtents();
+	module.attr("cube_half_extents") = arrayFromVec3(Vec3::Constant(CUBE_HALF_EXTENT));
 
-	py::class_<Articulation>(module, "Hand")
-		.def_property_readonly("dof_names", [](const Articulation&) { return dofNames(); })
+	py::class_<Articulation>(module, "Articulation")
 		.def_property_readonly("joint_positions",
 			[](const Articulation& hand) {
 				return arrayFromEigenVector(activeJointState(hand).positions);
@@ -148,75 +179,55 @@ PYBIND11_MODULE(_nano_pinch_lift, module) {
 			[](const Articulation& hand) {
 				return arrayFromEigenVector(activeJointState(hand).velocities);
 			})
-		.def_property_readonly("link_positions", &physicalLinkPositions)
-		.def_property_readonly("link_orientations", &physicalLinkOrientations)
-		.def_property_readonly("link_half_extents", &physicalLinkHalfExtents)
 		.def_property_readonly("position_lower",
 			[](const Articulation& hand) {
-				return activeDofPropertyArray(hand, &ActiveDofProperties::positionLower);
+				return arrayFromEigenVector(activeJointPositionLimits(hand).lower);
 			})
 		.def_property_readonly("position_upper",
 			[](const Articulation& hand) {
-				return activeDofPropertyArray(hand, &ActiveDofProperties::positionUpper);
+				return arrayFromEigenVector(activeJointPositionLimits(hand).upper);
 			})
-		.def_property_readonly("maximum_velocity",
-			[](const Articulation& hand) {
-				return activeDofPropertyArray(hand, &ActiveDofProperties::maximumVelocity);
-			})
-		.def_property_readonly("base_position",
-			[](const Articulation& hand) { return arrayFromVec3(hand.basePoseWorld.p); })
-		.def_property_readonly("base_orientation",
-			[](const Articulation& hand) { return arrayFromQuat(hand.basePoseWorld.q); })
-		.def_property_readonly("index_tip_position",
-			[](const Articulation& hand) {
-				return arrayFromVec3(
-					linkPointWorld(hand, HAND_INDEX_DISTAL_LINK, HAND_INDEX_TIP_LOCAL_POINT));
-			})
-		.def_property_readonly("thumb_tip_position", [](const Articulation& hand) {
-			return arrayFromVec3(
-				linkPointWorld(hand, HAND_THUMB_DISTAL_LINK, HAND_THUMB_TIP_LOCAL_POINT));
-		});
+		.def("link_pose", &linkPoseFromPython, py::arg("link_id"))
+		.def("link_point_world",
+			&linkPointWorldFromPython,
+			py::arg("link_id"),
+			py::arg("point_local"))
+		.def("set_joint_position_targets",
+			&setJointPositionTargetsFromPython,
+			py::arg("target_positions"))
+		.def("set_joint_state",
+			&setJointStateFromPython,
+			py::arg("positions"),
+			py::arg("velocities"));
 
-	py::class_<RigidBody>(module, "Cube")
-		.def_property_readonly(
-			"position", [](const RigidBody& cube) { return arrayFromVec3(cube.position); })
-		.def_property_readonly(
-			"orientation", [](const RigidBody& cube) { return arrayFromQuat(cube.orientation); })
+	py::class_<RigidBody>(module, "RigidObject")
+		.def_property_readonly("position",
+			[](const RigidBody& cube) { return arrayFromVec3(rigidBodyState(cube).pose.p); })
+		.def_property_readonly("orientation",
+			[](const RigidBody& cube) { return arrayFromQuat(rigidBodyState(cube).pose.q); })
 		.def_property_readonly("linear_velocity",
-			[](const RigidBody& cube) { return arrayFromVec3(cube.linearVelocity); })
+			[](const RigidBody& cube) {
+				return arrayFromVec3(rigidBodyState(cube).linearVelocity);
+			})
 		.def_property_readonly("angular_velocity",
-			[](const RigidBody& cube) { return arrayFromVec3(cube.angularVelocity); })
-		.def_property_readonly("half_extents", [](const RigidBody& cube) {
-			return arrayFromVec3(cube.properties.collisionShape.halfExtents);
-		});
+			[](const RigidBody& cube) {
+				return arrayFromVec3(rigidBodyState(cube).angularVelocity);
+			})
+		.def("set_state",
+			&setRigidBodyStateFromPython,
+			py::arg("position"),
+			py::arg("orientation"),
+			py::arg("linear_velocity"),
+			py::arg("angular_velocity"));
 
-	py::class_<PinchLiftStepResult>(module, "StepResult")
-		.def_readonly("index_normal_impulse", &PinchLiftStepResult::indexNormalImpulse)
-		.def_property_readonly("index_contact_point_cube_local",
-			[](const PinchLiftStepResult& result) {
-				return arrayFromVec3(result.indexContactPointCubeLocal);
-			})
-		.def_readonly("thumb_normal_impulse", &PinchLiftStepResult::thumbNormalImpulse)
-		.def_property_readonly("thumb_contact_point_cube_local",
-			[](const PinchLiftStepResult& result) {
-				return arrayFromVec3(result.thumbContactPointCubeLocal);
-			})
-		.def_readonly("simultaneous_contact", &PinchLiftStepResult::simultaneousContact)
-		.def_property_readonly("mean_squared_normalized_drive_effort",
-			[](const PinchLiftStepResult& result) {
-				return arrayFromEigenVector(result.meanSquaredNormalizedDriveEffort);
-			})
-		.def_property_readonly("failed", [](const PinchLiftStepResult& result) {
-			return result.failureReason != PinchLiftFailureReason::None;
-		});
+	py::enum_<StepStatus>(module, "StepStatus")
+		.value("OK", StepStatus::Ok)
+		.value("NON_FINITE_STATE", StepStatus::NonFiniteState);
 
 	py::class_<NanoPinchLiftCore>(module, "NanoPinchLiftCore")
 		.def(py::init<>())
-		.def("reset", &NanoPinchLiftCore::reset)
-		.def("control_step",
-			&controlStepFromPython,
-			py::arg("target_positions"),
-			py::arg("target_velocities"))
+		.def("clear_transient_state", &NanoPinchLiftCore::clearTransientState)
+		.def("step", &stepFromPython, py::arg("substeps") = 1)
 		.def_property_readonly(
 			"hand",
 			[](NanoPinchLiftCore& core) -> Articulation& { return core.hand; },
@@ -226,9 +237,5 @@ PYBIND11_MODULE(_nano_pinch_lift, module) {
 			[](NanoPinchLiftCore& core) -> RigidBody& { return core.cube; },
 			py::return_value_policy::reference_internal)
 		.def_property_readonly(
-			"result",
-			[](NanoPinchLiftCore& core) -> PinchLiftStepResult& { return core.stepResult; },
-			py::return_value_policy::reference_internal)
-		.def_property_readonly(
-			"dt", [](const NanoPinchLiftCore& core) { return core.settings.environmentDt(); });
+			"physics_dt", [](const NanoPinchLiftCore& core) { return core.settings.physicsDt; });
 }

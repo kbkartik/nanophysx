@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cassert>
+#include <cmath>
 
 #include "collision.h"
 #include "config.h"
@@ -27,10 +28,14 @@ struct PGSSolveState {
 };
 
 struct PGSSolveResult {
-	Eigen::VectorXf driveImpulses;
 	Eigen::VectorXf postPositionPhaseJointVelocities;
 	Vec3 postPositionPhaseLinearVelocity = Vec3::Zero();
 	Vec3 postPositionPhaseAngularVelocity = Vec3::Zero();
+};
+
+enum class StepStatus {
+	Ok = 0,
+	NonFiniteState = 1,
 };
 
 enum class ContactSolveGroup {
@@ -231,16 +236,67 @@ inline PGSSolveResult solvePGSConstraints(ContactManifoldCache& manifolds,
 	}
 
 	finishPGSSolve(manifolds, contacts, articulation, state, dt);
-	result.driveImpulses = solvedImplicitDriveImpulses(articulation, state.jointDrives);
 	return result;
+}
+
+inline bool finiteArticulationState(const Articulation& articulation) {
+	if (!articulation.basePoseWorld.p.allFinite()
+		|| !articulation.basePoseWorld.q.coeffs().allFinite()) {
+		return false;
+	}
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		if (!link.poseWorld.p.allFinite() || !link.poseWorld.q.coeffs().allFinite()
+			|| !link.twistLocal.allFinite() || !joint.qQuat.coeffs().allFinite()) {
+			return false;
+		}
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			if (!std::isfinite(joint.q[localDof]) || !std::isfinite(joint.qd[localDof])
+				|| !std::isfinite(joint.qdd[localDof]) || !std::isfinite(joint.tau[localDof])
+				|| !std::isfinite(joint.targetQ[localDof])
+				|| !std::isfinite(joint.targetQd[localDof])) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+inline bool finiteRigidBodyState(const RigidBody& body) {
+	return body.position.allFinite() && body.orientation.coeffs().allFinite()
+		&& body.linearMomentum.allFinite() && body.angularMomentum.allFinite()
+		&& std::isfinite(body.inverseMass) && body.inverseInertiaBody.allFinite()
+		&& body.linearVelocity.allFinite() && body.angularVelocity.allFinite()
+		&& body.I_inv.allFinite() && body.forceAccum.allFinite() && body.torqueAccum.allFinite();
+}
+
+inline bool finiteContactState(const std::vector<ContactPoint>& contacts) {
+	for (const ContactPoint& contact : contacts) {
+		if (!contact.pointBWorld.allFinite() || !std::isfinite(contact.normalLambda)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+inline void clearTransientState(
+	ContactManifoldCache& manifolds, Articulation& articulation, RigidBody& rigidBody) {
+	manifolds.clear();
+	rigidBody.clearAccumulators();
+	for (Link& link : articulation.links) {
+		Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			joint.setAcceleration(localDof, 0.0f);
+			joint.setAppliedForce(localDof, 0.0f);
+		}
+	}
 }
 
 // Advance one articulation and one rigid body on the ground.
 // Integrate velocities before PGS constraints and poses afterward.
-inline Eigen::VectorXf stepPGS(ContactManifoldCache& manifolds,
+inline StepStatus stepPGS(ContactManifoldCache& manifolds,
 	Articulation& articulation,
 	RigidBody& rigidBody,
-	std::vector<ContactPoint>& contacts,
 	const SimulationSettings& settings = {}) {
 	const float dt = settings.physicsDt;
 	const Vec3& gravity = settings.gravity;
@@ -266,7 +322,7 @@ inline Eigen::VectorXf stepPGS(ContactManifoldCache& manifolds,
 
 	std::vector<CollisionCandidatePair> candidatePairs;
 	generateCandidatePairs(&articulation, &rigidBody, candidatePairs);
-	contacts.clear();
+	std::vector<ContactPoint> contacts;
 	generateCandidatePairContacts(candidatePairs, contacts, settings.groundMaterial);
 	const PGSSolveResult solveResult =
 		solvePGSConstraints(manifolds, contacts, articulation, dt, settings.pgs, &rigidBody);
@@ -285,5 +341,8 @@ inline Eigen::VectorXf stepPGS(ContactManifoldCache& manifolds,
 			joint.setAppliedForce(localDof, 0.0f);
 		}
 	}
-	return solveResult.driveImpulses;
+	return finiteArticulationState(articulation) && finiteRigidBodyState(rigidBody)
+			&& finiteContactState(contacts)
+		? StepStatus::Ok
+		: StepStatus::NonFiniteState;
 }

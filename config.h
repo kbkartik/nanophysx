@@ -6,11 +6,8 @@
 
 // Internal units unless stated otherwise:
 // distance m, mass kg, time s, angle rad, force N, torque N*m, and impulse N*s.
-// Canonical NanoSim application cadence. Tests exercise these production values.
-// Physics and low-level controller substep
+// Physics and low-level controller substep.
 static constexpr float PHYSICS_DT = 0.002f;
-// One policy action is held across this many controller and physics substeps.
-static constexpr int ENVIRONMENT_DECIMATION = 10;
 static constexpr float GRAVITY_ACCELERATION = -9.81f;
 static constexpr float RIGID_BODY_MOMENTUM_DAMPING_RATE = 0.1f;
 
@@ -123,20 +120,15 @@ inline ContactMaterial combineContactMaterials(const ContactMaterial& a, const C
 	return combined;
 }
 
-// Complete runtime physics cadence and solver configuration for one simulation.
+// Complete runtime physics and solver configuration for one simulation.
 // Task geometry, actuator properties, rewards, and reset ranges are owned elsewhere.
 struct SimulationSettings {
 	float physicsDt = PHYSICS_DT;
-	int environmentDecimation = ENVIRONMENT_DECIMATION;
 	Eigen::Vector3f gravity = Eigen::Vector3f(0.0f, 0.0f, GRAVITY_ACCELERATION);
 	float rigidBodyMomentumDampingRate = RIGID_BODY_MOMENTUM_DAMPING_RATE;
 	PGSSolverSettings pgs;
 	ContactManifoldSettings contactManifold;
 	ContactMaterial groundMaterial;
-
-	float environmentDt() const {
-		return physicsDt * static_cast<float>(environmentDecimation);
-	}
 };
 
 // Collision and solver numerical tolerances

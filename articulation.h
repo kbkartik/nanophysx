@@ -401,24 +401,14 @@ struct Articulation {
 	}
 };
 
-struct ActiveDofProperties {
-	int globalDof = -1;
-	float positionLower = 0.0f;
-	float positionUpper = 0.0f;
-	float maximumVelocity = 0.0f;
-	float driveStiffness = 0.0f;
-	float driveDamping = 0.0f;
-	float maximumDriveEffort = 0.0f;
-	bool positionLimitEnabled = false;
-	bool motorEnabled = false;
-};
-
 struct ActiveJointState {
 	Eigen::VectorXf positions;
 	Eigen::VectorXf velocities;
-	Eigen::VectorXf accelerations;
-	Eigen::VectorXf driveTargetPositions;
-	Eigen::VectorXf driveTargetVelocities;
+};
+
+struct ActiveJointPositionLimits {
+	Eigen::VectorXf lower;
+	Eigen::VectorXf upper;
 };
 
 inline int activeDofCount(const Articulation& articulation) {
@@ -437,9 +427,6 @@ inline ActiveJointState activeJointState(const Articulation& articulation) {
 	ActiveJointState state;
 	state.positions.resize(count);
 	state.velocities.resize(count);
-	state.accelerations.resize(count);
-	state.driveTargetPositions.resize(count);
-	state.driveTargetVelocities.resize(count);
 
 	int activeDof = 0;
 	for (const Link& link : articulation.links) {
@@ -454,41 +441,32 @@ inline ActiveJointState activeJointState(const Articulation& articulation) {
 			state.positions(activeDof) =
 				joint.type == JointType::Spherical ? components(localDof) : joint.q[localDof];
 			state.velocities(activeDof) = joint.qd[localDof];
-			state.accelerations(activeDof) = joint.qdd[localDof];
-			state.driveTargetPositions(activeDof) = joint.targetQ[localDof];
-			state.driveTargetVelocities(activeDof) = joint.targetQd[localDof];
 			++activeDof;
 		}
 	}
 	return state;
 }
 
-inline std::vector<ActiveDofProperties> activeDofProperties(const Articulation& articulation) {
-	std::vector<ActiveDofProperties> properties;
-	properties.reserve(activeDofCount(articulation));
+inline ActiveJointPositionLimits activeJointPositionLimits(const Articulation& articulation) {
+	const int count = activeDofCount(articulation);
+	ActiveJointPositionLimits limits;
+	limits.lower.resize(count);
+	limits.upper.resize(count);
+	int activeDof = 0;
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof]) {
 				continue;
 			}
-			ActiveDofProperties dof;
-			dof.globalDof = joint.dofOffset + localDof;
-			dof.positionLower = joint.limitLower[localDof];
-			dof.positionUpper = joint.limitUpper[localDof];
-			dof.maximumVelocity = joint.maxJointVelocity[localDof];
-			dof.driveStiffness = joint.kp[localDof];
-			dof.driveDamping = joint.kd[localDof];
-			dof.maximumDriveEffort = joint.driveMaxForce[localDof];
-			dof.positionLimitEnabled = joint.limitsEnabled[localDof];
-			dof.motorEnabled = joint.motorEnabled[localDof];
-			properties.push_back(dof);
+			limits.lower(activeDof) = joint.limitLower[localDof];
+			limits.upper(activeDof) = joint.limitUpper[localDof];
+			++activeDof;
 		}
 	}
-	return properties;
+	return limits;
 }
 
-// State writes do not refresh link poses. Call updateKinematics after a reset write.
 inline void setActiveJointState(Articulation& articulation,
 	const Eigen::Ref<const Eigen::VectorXf>& positions,
 	const Eigen::Ref<const Eigen::VectorXf>& velocities) {
@@ -518,15 +496,13 @@ inline void setActiveJointState(Articulation& articulation,
 			joint.setOrientation(articulation.sphericalQuatFromComponents(linkId, components));
 		}
 	}
+	articulation.updateKinematics();
 }
 
-inline void setActiveDriveTargets(Articulation& articulation,
-	const Eigen::Ref<const Eigen::VectorXf>& positions,
-	const Eigen::Ref<const Eigen::VectorXf>& velocities) {
+inline void setJointPositionTargets(
+	Articulation& articulation, const Eigen::Ref<const Eigen::VectorXf>& positions) {
 	assert(positions.size() == activeDofCount(articulation));
-	assert(velocities.size() == activeDofCount(articulation));
 	assert(positions.allFinite());
-	assert(velocities.allFinite());
 	int activeDof = 0;
 	for (Link& link : articulation.links) {
 		Joint& joint = link.joint;
@@ -535,8 +511,18 @@ inline void setActiveDriveTargets(Articulation& articulation,
 				continue;
 			}
 			joint.targetQ[localDof] = positions(activeDof);
-			joint.targetQd[localDof] = velocities(activeDof);
 			++activeDof;
 		}
 	}
+}
+
+inline Transform3 linkPose(const Articulation& articulation, int linkId) {
+	assert(linkId >= 0 && linkId < articulation.linkCount());
+	return articulation.links[linkId].poseWorld;
+}
+
+inline Vec3 linkPointWorld(const Articulation& articulation, int linkId, const Vec3& pointLocal) {
+	assert(pointLocal.allFinite());
+	const Transform3 pose = linkPose(articulation, linkId);
+	return pose.p + rotate(pose.q, pointLocal);
 }

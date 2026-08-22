@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import _nano_pinch_lift as _binding
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -19,6 +20,9 @@ CAPSULE_RADIAL_SEGMENTS = 16
 CAPSULE_HEMISPHERE_RINGS = 5
 LINK_COLORS = ("#60a5fa", "#3b82f6", "#2563eb", "#fbbf24", "#f59e0b", "#d97706")
 CUBE_COLOR = "#a78bfa"
+HAND_PHYSICAL_LINK_IDS = tuple(_binding.hand_physical_link_ids)
+HAND_LINK_HALF_EXTENTS = np.asarray(_binding.hand_link_half_extents, dtype=np.float32)
+CUBE_HALF_EXTENTS = np.asarray(_binding.cube_half_extents, dtype=np.float32)
 
 
 def _rotation_matrix(quaternion: np.ndarray) -> np.ndarray:
@@ -111,11 +115,11 @@ def _body_values(state: dict[str, Any], body: int) -> tuple[np.ndarray, np.ndarr
     if body < link_count:
         position = state["link_positions"][body]
         orientation = state["link_orientations"][body]
-        half_extents = state["link_half_extents"][body]
+        half_extents = HAND_LINK_HALF_EXTENTS[body]
     else:
         position = state["cube_position"]
         orientation = state["cube_orientation"]
-        half_extents = state["cube_half_extents"]
+        half_extents = CUBE_HALF_EXTENTS
     return CM_PER_METER * position, orientation, CM_PER_METER * half_extents
 
 
@@ -187,8 +191,6 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
         for artist, body, color in zip(artists, bodies, colors):
             artist.set_verts(_body_faces(state, body))
             artist.set_facecolor(color)
-        if frame["index_contact"]:
-            artists[-1].set_facecolor("#ef4444")
 
         joint_values = ", ".join(
             f"{np.degrees(float(value)):.1f}" for value in state["joint_positions"]
@@ -196,7 +198,7 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
         cube_displacement = _body_values(state, link_count)[0] - initial_cube_position
         task_status = (
             f"\nreward={frame['reward']:.3f}, return={frame['episode_return']:.3f}"
-            f"\nvalid pinch={frame['valid_pinch']}, success={frame['is_success']}"
+            f"\nsuccess={frame['is_success']}"
         )
         if frame["failure_reason"] != "none":
             task_status += f"\nfailure={frame['failure_reason']}"
@@ -205,8 +207,6 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
             f"q (deg)=({joint_values})\n"
             f"cube displacement={np.linalg.norm(cube_displacement):.2f} cm\n"
             f"cube lift={cube_displacement[2]:.2f} cm\n"
-            f"contacts: index={'yes' if frame['index_contact'] else 'no'}, "
-            f"thumb={'yes' if frame['thumb_contact'] else 'no'}"
             f"{task_status}"
         )
         return [*artists, status]
@@ -252,23 +252,19 @@ def frame(time: float, state: dict[str, Any], info: dict | None = None) -> dict[
         "state": state,
         "reward": float(info.get("reward", 0.0)),
         "episode_return": float(info.get("episode_return", 0.0)),
-        "index_contact": bool(info.get("index_contact", False)),
-        "thumb_contact": bool(info.get("thumb_contact", False)),
-        "valid_pinch": bool(info.get("valid_pinch", False)),
         "is_success": bool(info.get("is_success", False)),
         "failure_reason": info.get("failure_reason", "none"),
     }
 
 
 def capture_state(environment: NanoPinchLiftEnv) -> dict[str, np.ndarray]:
+    link_poses = [environment.hand.link_pose(link_id) for link_id in HAND_PHYSICAL_LINK_IDS]
     return {
         "joint_positions": environment.hand.joint_positions,
-        "link_positions": environment.hand.link_positions,
-        "link_orientations": environment.hand.link_orientations,
-        "link_half_extents": environment.hand.link_half_extents,
+        "link_positions": np.asarray([pose[0] for pose in link_poses], dtype=np.float32),
+        "link_orientations": np.asarray([pose[1] for pose in link_poses], dtype=np.float32),
         "cube_position": environment.cube.position,
         "cube_orientation": environment.cube.orientation,
-        "cube_half_extents": environment.cube.half_extents,
     }
 
 

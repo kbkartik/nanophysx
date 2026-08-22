@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cmath>
 
 #include "config.h"
@@ -164,3 +165,37 @@ struct RigidBody {
 		torqueAccum = Vec3::Zero();
 	}
 };
+
+struct RigidBodyState {
+	Transform3 pose = identityTransform3();
+	Vec3 linearVelocity = Vec3::Zero();
+	Vec3 angularVelocity = Vec3::Zero();
+};
+
+inline RigidBodyState rigidBodyState(const RigidBody& body) {
+	RigidBodyState state;
+	state.pose.p = body.position;
+	state.pose.q = body.orientation;
+	state.linearVelocity = body.linearVelocity;
+	state.angularVelocity = body.angularVelocity;
+	return state;
+}
+
+inline void setRigidBodyState(RigidBody& body,
+	const Transform3& pose,
+	const Vec3& linearVelocity,
+	const Vec3& angularVelocity) {
+	assert(pose.p.allFinite());
+	assert(pose.q.coeffs().allFinite());
+	assert(pose.q.squaredNorm() > 0.0f);
+	assert(linearVelocity.allFinite());
+	assert(angularVelocity.allFinite());
+	body.position = pose.p;
+	body.orientation = pose.q.normalized();
+	body.updateDerivedQuantities();
+	body.linearMomentum = body.properties.mass * linearVelocity;
+	const Mat3 rotation = quatToMat3(body.orientation);
+	body.angularMomentum =
+		rotation * body.properties.inertiaBody * rotation.transpose() * angularVelocity;
+	body.updateVelocities();
+}

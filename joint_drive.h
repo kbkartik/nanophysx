@@ -46,7 +46,6 @@ struct ImplicitDriveCoefficients {
 };
 
 struct ImplicitDriveRow {
-	int activeDof = -1;
 	int linkId = -1;
 	int localDof = 0;
 	Vec3 axisInChild = Vec3::Zero();
@@ -83,7 +82,6 @@ inline ImplicitDriveState prepareImplicitDrive(
 		return state;
 	}
 
-	int activeDof = 0;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		const JointVector positionError = jointDrivePositionError(articulation, linkId);
@@ -91,7 +89,6 @@ inline ImplicitDriveState prepareImplicitDrive(
 			if (joint.dofLocked[localDof]) {
 				continue;
 			}
-			const int rowActiveDof = activeDof++;
 			if (!joint.motorEnabled[localDof]) {
 				continue;
 			}
@@ -105,7 +102,6 @@ inline ImplicitDriveState prepareImplicitDrive(
 			}
 
 			ImplicitDriveRow row;
-			row.activeDof = rowActiveDof;
 			row.linkId = linkId;
 			row.localDof = localDof;
 			row.axisInChild = axisInChild;
@@ -123,15 +119,6 @@ inline ImplicitDriveState prepareImplicitDrive(
 		}
 	}
 	return state;
-}
-
-inline Eigen::VectorXf solvedImplicitDriveImpulses(
-	const Articulation& articulation, const ImplicitDriveState& state) {
-	Eigen::VectorXf impulses = Eigen::VectorXf::Zero(activeDofCount(articulation));
-	for (const ImplicitDriveRow& row : state.rows) {
-		impulses(row.activeDof) = row.accumulatedImpulse;
-	}
-	return impulses;
 }
 
 inline void solveImplicitDriveIteration(Articulation& articulation, ImplicitDriveState& state) {
