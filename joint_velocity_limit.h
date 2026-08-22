@@ -48,9 +48,11 @@ inline float preScaleJointVelocitiesToLimits(Articulation& articulation) {
 	return ratio;
 }
 
-inline JointVelocityLimitState prepareJointVelocityLimits(
-	const Articulation& articulation, const ABAScratch& scratch) {
+inline JointVelocityLimitState prepareJointVelocityLimits(const Articulation& articulation,
+	const ABAScratch& scratch,
+	ImpulseResponseScratch& responseScratch) {
 	JointVelocityLimitState state;
+	JointAxisImpulseResponse axisResponse;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
@@ -63,8 +65,8 @@ inline JointVelocityLimitState prepareJointVelocityLimits(
 
 			const Vec3 axisInChild =
 				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
-			const JointAxisImpulseResponse axisResponse =
-				computeJointAxisImpulseResponse(articulation, linkId, localDof, scratch);
+			computeJointAxisImpulseResponse(
+				articulation, linkId, localDof, scratch, responseScratch, axisResponse);
 			if (axisInChild.squaredNorm() == 0.0f
 				|| axisResponse.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;

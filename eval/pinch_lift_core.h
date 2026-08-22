@@ -10,6 +10,7 @@ struct NanoPinchLiftCore {
 	Articulation hand = makeRightHand();
 	RigidBody cube = makeCubeModel();
 	ContactManifoldCache manifolds;
+	SimulationScratch scratch;
 
 	NanoPinchLiftCore() {
 		manifolds.settings = settings.contactManifold;
@@ -20,6 +21,6 @@ struct NanoPinchLiftCore {
 	}
 
 	StepStatus step() {
-		return stepPGS(manifolds, hand, cube, settings);
+		return stepPGS(manifolds, hand, cube, settings, scratch);
 	}
 };

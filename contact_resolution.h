@@ -139,7 +139,7 @@ inline float contactConstraintResponseAlong(const ContactPoint& contact, const V
 }
 
 inline Mat3 computeArticulationLinkEffectiveMass(
-	Articulation& articulation, int linkId, const Vec3& pointWorld) {
+	Articulation& articulation, int linkId, const Vec3& pointWorld, ArticulationScratch& scratch) {
 	const Transform3& linkPose = articulation.links[linkId].poseWorld;
 	const Mat3 worldToLinkR = quatToMat3(linkPose.q.conjugate());
 	const Vec3 worldOriginToLinkOriginInLink = worldToLinkR * (linkPose.p - pointWorld);
@@ -147,10 +147,11 @@ inline Mat3 computeArticulationLinkEffectiveMass(
 	// worldToLinkR asks ABA for a response matrix expressed in world axes:
 	// world impulse at pointWorld -> world velocity change at pointWorld.
 	return computeArticulationPointEffectiveInverseMass(
-		articulation, linkId, worldToLinkR, worldOriginToLinkOriginInLink);
+		articulation, linkId, worldToLinkR, worldOriginToLinkOriginInLink, scratch);
 }
 
-inline Mat3 computeBodyEffectiveMass(const ContactBody& body, const Vec3& pointWorld) {
+inline Mat3 computeBodyEffectiveMass(
+	const ContactBody& body, const Vec3& pointWorld, ArticulationScratch& scratch) {
 	switch (body.type) {
 		case ContactBodyType::Static:
 			return Mat3::Zero();
@@ -160,7 +161,7 @@ inline Mat3 computeBodyEffectiveMass(const ContactBody& body, const Vec3& pointW
 
 		case ContactBodyType::ArticulationLink:
 			return computeArticulationLinkEffectiveMass(
-				*body.articulation, body.linkId, pointWorld);
+				*body.articulation, body.linkId, pointWorld, scratch);
 	}
 
 	return Mat3::Zero();
@@ -201,6 +202,7 @@ inline Vec3 bodyPointVelocityWorld(const ContactBody& body, const Vec3& pointWor
 
 inline void prepareContactPoint(ContactPoint& contact,
 	float dt,
+	ArticulationScratch& scratch,
 	float baumgarte = BAUMGARTE,
 	float penetrationSlop = PENETRATION_SLOP,
 	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD,
@@ -213,8 +215,8 @@ inline void prepareContactPoint(ContactPoint& contact,
 	buildWorldTangents(
 		contact.normalWorld, velocityA - velocityB, contact.tangent0World, contact.tangent1World);
 
-	const Mat3 K = computeBodyEffectiveMass(contact.bodyA, contact.pointAWorld)
-		+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld);
+	const Mat3 K = computeBodyEffectiveMass(contact.bodyA, contact.pointAWorld, scratch)
+		+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld, scratch);
 	contact.effectiveInvMassMatrixWorld = K;
 	contact.cfm = std::max(bodyCfm(contact.bodyA), bodyCfm(contact.bodyB));
 
@@ -317,7 +319,10 @@ inline Vec3 updateFrictionLambda(ContactPoint& contact,
 
 // Apply contact impulse deltas to the addressed simulation object.
 
-inline void applyBodyImpulse(ContactBody& body, const Vec3& pointWorld, const Vec3& impulseWorld) {
+inline void applyBodyImpulse(ContactBody& body,
+	const Vec3& pointWorld,
+	const Vec3& impulseWorld,
+	ArticulationScratch& scratch) {
 	switch (body.type) {
 		case ContactBodyType::Static:
 			return;
@@ -339,21 +344,27 @@ inline void applyBodyImpulse(ContactBody& body, const Vec3& pointWorld, const Ve
 			const SpatialMat spatialTransWorldToLink =
 				getSpatialTransformationMat(worldToLinkR, worldOriginToLinkOriginInLink);
 			const SpatialVec impulseInLink = spatialTransWorldToLink * impulseInWorld;
-			applyImpulseToJointVelocities(*body.articulation, body.linkId, impulseInLink);
+			applyImpulseToJointVelocities(*body.articulation,
+				body.linkId,
+				impulseInLink,
+				scratch.aba,
+				scratch.impulseResponse);
 			return;
 		}
 	}
 }
 
-inline void applyContactImpulse(ContactPoint& contact, const Vec3& impulseWorld) {
-	applyBodyImpulse(contact.bodyA, contact.pointAWorld, impulseWorld);
-	applyBodyImpulse(contact.bodyB, contact.pointBWorld, -impulseWorld);
+inline void applyContactImpulse(
+	ContactPoint& contact, const Vec3& impulseWorld, ArticulationScratch& scratch) {
+	applyBodyImpulse(contact.bodyA, contact.pointAWorld, impulseWorld, scratch);
+	applyBodyImpulse(contact.bodyB, contact.pointBWorld, -impulseWorld, scratch);
 }
 
 // Prepare all contact rows for the current solver step.
 
 inline void prepareContactPoints(std::vector<ContactPoint>& contacts,
 	float dt,
+	ArticulationScratch& scratch,
 	float baumgarte = BAUMGARTE,
 	float penetrationSlop = PENETRATION_SLOP,
 	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD,
@@ -361,6 +372,7 @@ inline void prepareContactPoints(std::vector<ContactPoint>& contacts,
 	for (ContactPoint& contact : contacts) {
 		prepareContactPoint(contact,
 			dt,
+			scratch,
 			baumgarte,
 			penetrationSlop,
 			restitutionVelocityThreshold,

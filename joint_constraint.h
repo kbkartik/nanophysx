@@ -31,47 +31,51 @@ inline float jointAxisRelativeVelocity(
 		spatialMotionAngular(child.twistLocal) - spatialMotionAngular(parentTwistInChild));
 }
 
-inline JointAxisImpulseResponse computeJointAxisImpulseResponse(
-	const Articulation& articulation, int linkId, int localDof, const ABAScratch& scratch) {
-	JointAxisImpulseResponse result;
-	result.jointDeltaVelocityPerImpulse = Eigen::VectorXf::Zero(articulation.dofCount());
+inline void computeJointAxisImpulseResponse(const Articulation& articulation,
+	int linkId,
+	int localDof,
+	const ABAScratch& scratch,
+	ImpulseResponseScratch& responseScratch,
+	JointAxisImpulseResponse& result) {
+	result.response = 0.0f;
+	result.jointDeltaVelocityPerImpulse.resize(articulation.dofCount());
+	result.jointDeltaVelocityPerImpulse.setZero();
 
 	const Link& child = articulation.links[linkId];
 	const Vec3 axisInChild =
 		normalizedOrZero(spatialMotionAngular(child.joint.motionSubspace(localDof)));
 	if (axisInChild.squaredNorm() == 0.0f) {
-		return result;
+		return;
 	}
 
 	const SpatialVec childImpulse = makeSpatialForce(Vec3::Zero(), axisInChild);
-	result.jointDeltaVelocityPerImpulse +=
-		articulationImpulseResponseLocal(articulation, linkId, childImpulse, scratch)
-			.jointDeltaVelocity;
+	articulationImpulseResponseLocal(articulation, linkId, childImpulse, scratch, responseScratch);
+	result.jointDeltaVelocityPerImpulse += responseScratch.result.jointDeltaVelocity;
 
 	if (child.joint.parentLink >= 0) {
 		const Vec3 axisInParent =
 			rotate(child.joint.rotationParentToChild.conjugate(), axisInChild);
 		const SpatialVec parentImpulse = makeSpatialForce(Vec3::Zero(), -axisInParent);
-		result.jointDeltaVelocityPerImpulse += articulationImpulseResponseLocal(
-			articulation, child.joint.parentLink, parentImpulse, scratch)
-												   .jointDeltaVelocity;
+		articulationImpulseResponseLocal(
+			articulation, child.joint.parentLink, parentImpulse, scratch, responseScratch);
+		result.jointDeltaVelocityPerImpulse += responseScratch.result.jointDeltaVelocity;
 	}
 
-	const std::vector<SpatialVec> deltaTwists =
-		linkTwistsFromJointVelocityVector(articulation, result.jointDeltaVelocityPerImpulse);
+	linkTwistsFromJointVelocityVector(
+		articulation, result.jointDeltaVelocityPerImpulse, responseScratch.linkTwists);
 	SpatialVec parentDeltaTwistInChild = SpatialVec::Zero();
 	if (child.joint.parentLink >= 0) {
 		const SpatialMat parentToChildMotion = getSpatialTransformationMat(
 			child.joint.rotationParentToChild, child.joint.parentComToChildComInChild);
-		parentDeltaTwistInChild = parentToChildMotion * deltaTwists[child.joint.parentLink];
+		parentDeltaTwistInChild =
+			parentToChildMotion * responseScratch.linkTwists[child.joint.parentLink];
 	}
-	result.response = axisInChild.dot(
-		spatialMotionAngular(deltaTwists[linkId]) - spatialMotionAngular(parentDeltaTwistInChild));
+	result.response = axisInChild.dot(spatialMotionAngular(responseScratch.linkTwists[linkId])
+		- spatialMotionAngular(parentDeltaTwistInChild));
 	if (result.response < 0.0f) {
 		result.response = -result.response;
 		result.jointDeltaVelocityPerImpulse = -result.jointDeltaVelocityPerImpulse;
 	}
-	return result;
 }
 
 inline void applyJointConstraintImpulse(Articulation& articulation,

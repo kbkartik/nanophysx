@@ -75,13 +75,16 @@ inline ImplicitDriveCoefficients computeImplicitDriveCoefficients(float stiffnes
 	return coefficients;
 }
 
-inline ImplicitDriveState prepareImplicitDrive(
-	Articulation& articulation, float dt, const ABAScratch& scratch) {
+inline ImplicitDriveState prepareImplicitDrive(Articulation& articulation,
+	float dt,
+	const ABAScratch& scratch,
+	ImpulseResponseScratch& responseScratch) {
 	ImplicitDriveState state;
 	if (dt <= 0.0f) {
 		return state;
 	}
 
+	JointAxisImpulseResponse response;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		const JointVector positionError = jointDrivePositionError(articulation, linkId);
@@ -94,8 +97,8 @@ inline ImplicitDriveState prepareImplicitDrive(
 			}
 			const Vec3 axisInChild =
 				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
-			const JointAxisImpulseResponse response =
-				computeJointAxisImpulseResponse(articulation, linkId, localDof, scratch);
+			computeJointAxisImpulseResponse(
+				articulation, linkId, localDof, scratch, responseScratch, response);
 			if (axisInChild.squaredNorm() == 0.0f
 				|| response.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;

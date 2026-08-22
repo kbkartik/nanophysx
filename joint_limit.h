@@ -32,9 +32,11 @@ inline JointVector jointPositionComponents(const Articulation& articulation, int
 	return position;
 }
 
-inline JointLimitState prepareJointLimits(
-	const Articulation& articulation, const ABAScratch& scratch) {
+inline JointLimitState prepareJointLimits(const Articulation& articulation,
+	const ABAScratch& scratch,
+	ImpulseResponseScratch& responseScratch) {
 	JointLimitState state;
+	JointAxisImpulseResponse axisResponse;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		const JointVector position = jointPositionComponents(articulation, linkId);
@@ -46,8 +48,8 @@ inline JointLimitState prepareJointLimits(
 
 			const Vec3 axisInChild =
 				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
-			const JointAxisImpulseResponse axisResponse =
-				computeJointAxisImpulseResponse(articulation, linkId, localDof, scratch);
+			computeJointAxisImpulseResponse(
+				articulation, linkId, localDof, scratch, responseScratch, axisResponse);
 			if (axisInChild.squaredNorm() == 0.0f
 				|| axisResponse.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;

@@ -823,7 +823,7 @@ struct ContactManifoldCache {
 	// Normal warm start entry point
 
 	// Normal impulses warm-start contact rows; tangent impulses warm-start patch anchors later.
-	void applyNormalWarmStart(std::vector<ContactPoint>& contacts) {
+	void applyNormalWarmStart(std::vector<ContactPoint>& contacts, ArticulationScratch& scratch) {
 		for (ContactPoint& contact : contacts) {
 			// Friction is warm-started later from persistent patch anchors, not from
 			// these normal contact rows, so start each contact's tangent lambdas clean.
@@ -832,7 +832,7 @@ struct ContactManifoldCache {
 			contact.normalLambda =
 				std::clamp(contact.normalLambda, 0.0f, std::max(0.0f, contact.maxNormalImpulse));
 			if (contact.normalLambda > 0.0f) {
-				applyContactImpulse(contact, contact.normalWorld * contact.normalLambda);
+				applyContactImpulse(contact, contact.normalWorld * contact.normalLambda, scratch);
 			}
 		}
 	}
@@ -877,7 +877,7 @@ struct ContactManifoldCache {
 	// of the patch's accumulated normal impulse as its friction limit. Its tangent
 	// bias pulls the two persistent anchor points back together.
 	std::vector<FrictionAnchorSolverRow> createFrictionAnchorSolverRows(
-		const std::vector<ContactPoint>& contacts, float dt) const {
+		const std::vector<ContactPoint>& contacts, float dt, ArticulationScratch& scratch) const {
 		std::vector<FrictionAnchorSolverRow> frictionAnchorRows;
 
 		for (int manifoldIndex = 0; manifoldIndex < static_cast<int>(manifolds.size());
@@ -907,7 +907,13 @@ struct ContactManifoldCache {
 					solveRow.contact.muDynamic = patch.muDynamic;
 					solveRow.contact.normalLambda = normalLambda;
 
-					prepareContactPoint(solveRow.contact, dt, 0.0f, 0.0f);
+					prepareContactPoint(solveRow.contact,
+						dt,
+						scratch,
+						0.0f,
+						0.0f,
+						RESTITUTION_VELOCITY_THRESHOLD,
+						MAX_DEPENETRATION_VELOCITY);
 					solveRow.contact.bias = 0.0f;
 					if (dt > 0.0f) {
 						const Vec3 tangentialError =
@@ -935,11 +941,12 @@ struct ContactManifoldCache {
 	}
 
 	// Apply warm-started patch friction before the PGS iterations begin.
-	void applyFrictionAnchorWarmStart(std::vector<FrictionAnchorSolverRow>& frictionAnchorRows) {
+	void applyFrictionAnchorWarmStart(
+		std::vector<FrictionAnchorSolverRow>& frictionAnchorRows, ArticulationScratch& scratch) {
 		for (FrictionAnchorSolverRow& solveRow : frictionAnchorRows) {
 			const Vec3 impulseWorld = frictionImpulseWorld(solveRow.contact);
 			if (impulseWorld.squaredNorm() > 0.0f) {
-				applyContactImpulse(solveRow.contact, impulseWorld);
+				applyContactImpulse(solveRow.contact, impulseWorld, scratch);
 			}
 		}
 	}

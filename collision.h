@@ -57,15 +57,17 @@ inline ContactPoint makeConvexContactPoint(const ContactBody& bodyA,
 	return contact;
 }
 
-inline int generateBodyPairContacts(
-	const ContactBody& bodyA, const ContactBody& bodyB, std::vector<ContactPoint>& contacts) {
+inline int generateBodyPairContacts(const ContactBody& bodyA,
+	const ContactBody& bodyB,
+	std::vector<ContactPoint>& contacts,
+	std::vector<ContactCandidate>& candidates) {
 	const BodyProperties& propertiesA = collisionBodyProperties(bodyA);
 	const BodyProperties& propertiesB = collisionBodyProperties(bodyB);
 	const Transform3 poseA = collisionBodyPose(bodyA);
 	const Transform3 poseB = collisionBodyPose(bodyB);
 	const ConvexShape& shapeA = propertiesA.collisionShape;
 	const ConvexShape& shapeB = propertiesB.collisionShape;
-	std::vector<ContactCandidate> candidates;
+	candidates.clear();
 	const float contactDistance = shapeA.contactOffset + shapeB.contactOffset;
 	const float restDistance = shapeA.restOffset + shapeB.restOffset;
 	generateConvexContactCandidates(shapeA, poseA, shapeB, poseB, contactDistance, candidates);
@@ -78,12 +80,13 @@ inline int generateBodyPairContacts(
 
 inline int generateGroundContacts(const ContactBody& body,
 	std::vector<ContactPoint>& contacts,
-	const ContactMaterial& groundMaterial) {
+	const ContactMaterial& groundMaterial,
+	std::vector<ContactCandidate>& candidates) {
 	const BodyProperties& properties = collisionBodyProperties(body);
 	const Transform3 pose = collisionBodyPose(body);
 	const ContactBody ground = makeStaticContactBody();
 	const ConvexShape& shape = properties.collisionShape;
-	std::vector<ContactCandidate> candidates;
+	candidates.clear();
 	generateConvexPlaneContactCandidates(
 		shape, pose, Vec3(0.0f, 0.0f, 1.0f), 0.0f, shape.contactOffset, candidates);
 	for (const ContactCandidate& candidate : candidates) {
@@ -136,19 +139,22 @@ inline int generateCandidatePairs(Articulation* articulation,
 
 inline int generateCandidatePairContacts(const CollisionCandidatePair& candidatePair,
 	std::vector<ContactPoint>& contacts,
-	const ContactMaterial& groundMaterial = {}) {
+	const ContactMaterial& groundMaterial,
+	std::vector<ContactCandidate>& candidates) {
 	if (candidatePair.bodyB.type == ContactBodyType::Static) {
-		return generateGroundContacts(candidatePair.bodyA, contacts, groundMaterial);
+		return generateGroundContacts(candidatePair.bodyA, contacts, groundMaterial, candidates);
 	}
-	return generateBodyPairContacts(candidatePair.bodyA, candidatePair.bodyB, contacts);
+	return generateBodyPairContacts(candidatePair.bodyA, candidatePair.bodyB, contacts, candidates);
 }
 
 inline int generateCandidatePairContacts(const std::vector<CollisionCandidatePair>& candidatePairs,
 	std::vector<ContactPoint>& contacts,
-	const ContactMaterial& groundMaterial = {}) {
+	const ContactMaterial& groundMaterial,
+	std::vector<ContactCandidate>& candidates) {
 	int numAdded = 0;
 	for (const CollisionCandidatePair& candidatePair : candidatePairs) {
-		numAdded += generateCandidatePairContacts(candidatePair, contacts, groundMaterial);
+		numAdded +=
+			generateCandidatePairContacts(candidatePair, contacts, groundMaterial, candidates);
 	}
 	return numAdded;
 }
