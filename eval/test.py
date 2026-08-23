@@ -26,11 +26,13 @@ from parallel_env import ParallelEnv
 from pinch_lift_env import NanoPinchLiftEnv, load_rl_config
 
 SEED = 1
+SOLVERS = ("pgs", "tgs")
 PARALLEL_ENV_COUNT = 8
 PARALLEL_WORKER_COUNT = 2
 THUMB_OPEN_STEPS = 10
 INDEX_PUSH_STEPS = 30
 REQUIRED_CUBE_DISPLACEMENT = 0.0005
+REQUIRED_CONTACT_PINCH = 0.9
 THUMB_OPEN = {
     "thumb_cmc_flexion": 1.0,
     "thumb_mcp_flexion": 1.0,
@@ -73,8 +75,14 @@ def step(environment: NanoPinchLiftEnv, command: np.ndarray) -> tuple[bool, bool
     return terminated, truncated, info
 
 
-def check_parallel_step() -> None:
+def solver_config(solver: str) -> dict:
     config = load_rl_config()["environment"]
+    config["solver"] = solver
+    return config
+
+
+def check_parallel_step(solver: str) -> None:
+    config = solver_config(solver)
     environments = ParallelEnv(config, PARALLEL_ENV_COUNT, PARALLEL_WORKER_COUNT)
     observations = environments.reset(SEED)
     actions = np.zeros(
@@ -84,11 +92,14 @@ def check_parallel_step() -> None:
     environments.close()
     require(np.isfinite(observations).all(), "parallel observations are non-finite")
     require(np.isfinite(rewards).all(), "parallel rewards are non-finite")
-    print(f"parallel: environments={PARALLEL_ENV_COUNT} workers={PARALLEL_WORKER_COUNT}")
+    print(
+        f"parallel: solver={solver} environments={PARALLEL_ENV_COUNT} "
+        f"workers={PARALLEL_WORKER_COUNT}"
+    )
 
 
-def check_cube_push() -> None:
-    environment = NanoPinchLiftEnv()
+def check_cube_push(solver: str) -> None:
+    environment = NanoPinchLiftEnv(solver_config(solver))
     environment.reset(seed=SEED)
     initial_position = environment.cube.position.copy()
 
@@ -100,30 +111,85 @@ def check_cube_push() -> None:
 
     displacement = environment.cube.position - initial_position
     require(displacement[0] > REQUIRED_CUBE_DISPLACEMENT, "the cube did not move forward")
-    print(f"push: displacement_x={displacement[0]:.6f} m")
+    print(f"push: solver={solver} displacement_x={displacement[0]:.6f} m")
 
 
-def check_pinch_lift() -> None:
-    environment = NanoPinchLiftEnv()
-    environment.reset(seed=SEED)
+def check_pinch_lift(solver: str) -> None:
+    environment = NanoPinchLiftEnv(solver_config(solver))
+    observation, _ = environment.reset(seed=SEED)
     grasp = action(environment, PINCH_LIFT)
+    reset_cube_position = environment.cube.position.copy()
     maximum_lift = 0.0
+    maximum_contact_pinch = 0.0
+    maximum_cube_xy_displacement = 0.0
+    contact_observation_stop = observation.size - environment.action_space.shape[0]
+    contact_observation_start = contact_observation_stop - environment.normal_force_w.size
+    require(
+        np.all(observation[contact_observation_start:contact_observation_stop] == 0.0),
+        "contact-force observations must be zero after reset",
+    )
+    require(
+        environment._cube_xy_drift_potential(0.0) == 0.0,
+        "cube XY drift must have zero penalty at the reset position",
+    )
 
     for _ in range(environment.config.episode_length_steps):
-        terminated, truncated, info = step(environment, grasp)
+        observation, reward, terminated, truncated, info = environment.step(grasp)
+        require(environment.observation_space.contains(observation), "invalid observation")
+        require(np.isfinite(reward), "non-finite reward")
         maximum_lift = max(maximum_lift, info["lift_height"])
+        maximum_contact_pinch = max(maximum_contact_pinch, info["contact_pinch"])
+        expected_cube_xy_displacement = float(
+            np.linalg.norm(environment.cube.position[:2] - reset_cube_position[:2])
+        )
+        expected_cube_xy_drift_penalty = np.tanh(
+            expected_cube_xy_displacement / environment.config.cube_xy_drift_kernel_width
+        )
+        require(
+            np.isclose(info["cube_xy_displacement"], expected_cube_xy_displacement),
+            "cube XY displacement does not use the reset XY position",
+        )
+        require(
+            np.isclose(info["cube_xy_drift_penalty"], expected_cube_xy_drift_penalty),
+            "cube XY drift penalty does not match its configured potential",
+        )
+        maximum_cube_xy_displacement = max(
+            maximum_cube_xy_displacement, info["cube_xy_displacement"]
+        )
+        observed_contact_forces = observation[
+            contact_observation_start:contact_observation_stop
+        ].reshape(environment.normal_force_w.shape)
+        expected_contact_forces = np.clip(
+            environment.normal_force_w * environment.config.contact_force_observation_scale,
+            -1.0,
+            1.0,
+        )
+        require(
+            np.allclose(observed_contact_forces, expected_contact_forces),
+            "observation does not contain the normalized fingertip contact forces",
+        )
         if terminated or truncated:
             break
 
     require(
+        maximum_contact_pinch > REQUIRED_CONTACT_PINCH,
+        f"the {solver} pinch did not establish opposing contact",
+    )
+    require(
         maximum_lift >= environment.config.success_lift_height,
-        "the pinch did not lift the cube",
+        f"the {solver} pinch reached a maximum lift of {maximum_lift:.6f} m, "
+        f"below the required {environment.config.success_lift_height:.6f} m",
     )
     require(info["is_success"], f"pinch-lift failed: {info['failure_reason']}")
-    print(f"pinch: success={info['is_success']} steps={info['step']} lift={maximum_lift:.6f} m")
+    print(
+        f"pinch: solver={solver} success={info['is_success']} "
+        f"steps={info['step']} lift={maximum_lift:.6f} m "
+        f"xy_drift={maximum_cube_xy_displacement:.6f} m contact={maximum_contact_pinch:.3f}"
+    )
 
 
 if __name__ == "__main__":
-    check_parallel_step()
-    check_cube_push()
-    check_pinch_lift()
+    for solver in SOLVERS:
+        check_parallel_step(solver)
+        check_cube_push(solver)
+        check_pinch_lift(solver)

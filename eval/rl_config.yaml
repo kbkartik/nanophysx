@@ -27,20 +27,22 @@ environment:
   episode_length_steps: 500
   # Observation scale is 1 divided by the hand joint velocity limit of HAND_MAX_JOINT_VELOCITY rad/s.
   joint_velocity_observation_scale: 0.0833333333
-  index_tip_link_id: 3
-  index_tip_local_point: [0.0, 0.0, -0.0125]
-  thumb_tip_link_id: 7
-  thumb_tip_local_point: [0.0, 0.0, -0.015]
-  approach_kernel_width: 0.01
+  # Sensor output order is index fingertip, then thumb fingertip.
+  contact_sensor_link_names: [index_distal, thumb_distal]
+  # Contact forces are normalized by 25 N before entering the policy observation.
+  contact_force_observation_scale: 0.04
+  # Bilateral contact activation saturates above this normal-force magnitude in N.
+  contact_force_reward_scale: 1.0
+  cube_xy_drift_kernel_width: 0.01
   success_lift_height: 0.003
   workspace_radius: 0.15
   minimum_cube_center_height: 0.0
   observation_position_bound: 0.5
   observation_linear_velocity_bound: 20.0
   observation_angular_velocity_bound: 1000.0
-  observation_tip_displacement_bound: 0.5
-  reward_tip_approach: 1.0
+  reward_contact_pinch: 2.0
   reward_lift_height: 5.0
+  reward_cube_xy_drift_penalty: 1.5
   reward_residual_action_penalty: 0.01
   reward_joint_velocity_penalty: 0.001
   reward_step_penalty: 0.25

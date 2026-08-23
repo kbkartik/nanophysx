@@ -1,5 +1,6 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 
 #include <algorithm>
 #include <array>
@@ -29,6 +30,30 @@ py::array_t<float> arrayFromQuat(const Quat& value) {
 	data[2] = value.y();
 	data[3] = value.z();
 	return array;
+}
+
+py::array_t<float> fingertipNormalForces(const NanoPinchLiftCore& core) {
+	py::array_t<float> values({FINGERTIP_CONTACT_SENSOR_COUNT, 3});
+	float* data = values.mutable_data();
+	for (int sensorIndex = 0; sensorIndex < FINGERTIP_CONTACT_SENSOR_COUNT; ++sensorIndex) {
+		const Vec3& force = core.contactSensors[sensorIndex].normalForceWorld;
+		std::copy(force.data(), force.data() + 3, data + 3 * sensorIndex);
+	}
+	return values;
+}
+
+py::array_t<float> fingertipContactPositions(const NanoPinchLiftCore& core) {
+	py::array_t<float> values({FINGERTIP_CONTACT_SENSOR_COUNT, CONTACT_SENSOR_POINT_CAPACITY, 3});
+	float* data = values.mutable_data();
+	for (int sensorIndex = 0; sensorIndex < FINGERTIP_CONTACT_SENSOR_COUNT; ++sensorIndex) {
+		for (int pointIndex = 0; pointIndex < CONTACT_SENSOR_POINT_CAPACITY; ++pointIndex) {
+			const Vec3& position =
+				core.contactSensors[sensorIndex].contactPositionsWorld[pointIndex];
+			const int offset = 3 * (sensorIndex * CONTACT_SENSOR_POINT_CAPACITY + pointIndex);
+			std::copy(position.data(), position.data() + 3, data + offset);
+		}
+	}
+	return values;
 }
 
 py::list dofNames() {
@@ -116,13 +141,6 @@ py::tuple linkPoseFromPython(const Articulation& hand, int linkId) {
 	return py::make_tuple(arrayFromVec3(pose.p), arrayFromQuat(pose.q));
 }
 
-py::array_t<float> linkPointWorldFromPython(
-	const Articulation& hand, int linkId, const py::array& pointLocalArray) {
-	checkLinkId(hand, linkId);
-	const Eigen::VectorXf point = checkedFloatVector(pointLocalArray, 3, "point_local");
-	return arrayFromVec3(linkPointWorld(hand, linkId, point));
-}
-
 Quat checkedQuaternion(const py::array& array, const char* argumentName) {
 	const Eigen::VectorXf values = checkedFloatVector(array, 4, argumentName);
 	const Quat quaternion(values(0), values(1), values(2), values(3));
@@ -188,10 +206,6 @@ PYBIND11_MODULE(_nano_pinch_lift, module) {
 				return arrayFromEigenVector(activeJointPositionLimits(hand).upper);
 			})
 		.def("link_pose", &linkPoseFromPython, py::arg("link_id"))
-		.def("link_point_world",
-			&linkPointWorldFromPython,
-			py::arg("link_id"),
-			py::arg("point_local"))
 		.def("set_joint_position_targets",
 			&setJointPositionTargetsFromPython,
 			py::arg("target_positions"))
@@ -228,7 +242,13 @@ PYBIND11_MODULE(_nano_pinch_lift, module) {
 		.value("TGS", SolverType::TGS);
 
 	py::class_<NanoPinchLiftCore>(module, "NanoPinchLiftCore")
-		.def(py::init<SolverType, int, int, int, int>(),
+		.def(py::init<std::array<std::string, FINGERTIP_CONTACT_SENSOR_COUNT>,
+				 SolverType,
+				 int,
+				 int,
+				 int,
+				 int>(),
+			py::arg("contact_sensor_link_names"),
 			py::arg("solver_type") = SolverType::PGS,
 			py::arg("pgs_position_iterations") = SOLVER_POSITION_ITERATIONS,
 			py::arg("pgs_velocity_iterations") = SOLVER_VELOCITY_ITERATIONS,
@@ -236,6 +256,8 @@ PYBIND11_MODULE(_nano_pinch_lift, module) {
 			py::arg("tgs_velocity_iterations") = TGS_VELOCITY_ITERATIONS)
 		.def("clear_transient_state", &NanoPinchLiftCore::clearTransientState)
 		.def("step", &stepFromPython, py::arg("substeps") = 1)
+		.def_property_readonly("normal_force_w_raw", &fingertipNormalForces)
+		.def_property_readonly("contact_positions_w", &fingertipContactPositions)
 		.def_property_readonly(
 			"hand",
 			[](NanoPinchLiftCore& core) -> Articulation& { return core.hand; },

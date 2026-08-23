@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <stdexcept>
+#include <string>
 
 #include "articulation.h"
 
@@ -112,10 +114,36 @@ constexpr int HAND_INDEX_DISTAL_LINK = 3;
 constexpr int HAND_THUMB_ROOT_LINK = 5;
 constexpr int HAND_THUMB_PROXIMAL_LINK = 6;
 constexpr int HAND_THUMB_DISTAL_LINK = 7;
+static constexpr const char* HAND_INDEX_DISTAL_LINK_NAME = "index_distal";
+static constexpr const char* HAND_THUMB_DISTAL_LINK_NAME = "thumb_distal";
 static constexpr std::array<int, 3> HAND_INDEX_PHYSICAL_LINKS = {
 	HAND_INDEX_ROOT_LINK, HAND_INDEX_MIDDLE_LINK, HAND_INDEX_DISTAL_LINK};
 static constexpr std::array<int, 3> HAND_THUMB_PHYSICAL_LINKS = {
 	HAND_THUMB_ROOT_LINK, HAND_THUMB_PROXIMAL_LINK, HAND_THUMB_DISTAL_LINK};
+static constexpr std::array<int, HandPhysicalLinkCount> HAND_PHYSICAL_LINK_IDS = {
+	HAND_INDEX_ROOT_LINK,
+	HAND_INDEX_MIDDLE_LINK,
+	HAND_INDEX_DISTAL_LINK,
+	HAND_THUMB_ROOT_LINK,
+	HAND_THUMB_PROXIMAL_LINK,
+	HAND_THUMB_DISTAL_LINK};
+static constexpr std::array<const char*, HandPhysicalLinkCount> HAND_PHYSICAL_LINK_NAMES = {
+	"index_proximal",
+	"index_middle",
+	HAND_INDEX_DISTAL_LINK_NAME,
+	"thumb_metacarpal",
+	"thumb_proximal",
+	HAND_THUMB_DISTAL_LINK_NAME};
+
+inline int handPhysicalLinkId(const std::string& linkName) {
+	for (int link = 0; link < HandPhysicalLinkCount; ++link) {
+		if (linkName == HAND_PHYSICAL_LINK_NAMES[link]) {
+			return HAND_PHYSICAL_LINK_IDS[link];
+		}
+	}
+	throw std::invalid_argument("unknown physical hand link name: " + linkName);
+}
+
 inline Link makeHandLink(float mass, float length, float radius) {
 	Link link;
 	link.properties =
