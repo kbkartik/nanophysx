@@ -11,6 +11,7 @@
 #include "joint_friction.h"
 #include "joint_limit.h"
 #include "joint_velocity_limit.h"
+#include "tgs_solver.h"
 
 /*
 PGS solves one constraint row at a time and immediately exposes each velocity
@@ -380,4 +381,78 @@ inline StepStatus stepPGS(ContactManifoldCache& manifolds,
 			&& finiteContactState(scratch.contacts)
 		? StepStatus::Ok
 		: StepStatus::NonFiniteState;
+}
+
+// Advance one articulation and one rigid body with temporal position substeps.
+inline StepStatus stepTGS(ContactManifoldCache& manifolds,
+	Articulation& articulation,
+	RigidBody& rigidBody,
+	const SimulationSettings& settings,
+	SimulationScratch& scratch) {
+	const float dt = settings.physicsDt;
+	const Vec3& gravity = settings.gravity;
+	manifolds.settings = settings.contactManifold;
+	preScaleJointVelocitiesToLimits(articulation);
+	rigidBody.updateDerivedQuantities();
+
+	rigidBody.applyForce(rigidBody.properties.mass * gravity);
+	scratch.appliedForces.resize(articulation.dofCount());
+	scratch.appliedForces.setZero();
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			scratch.appliedForces(joint.dofOffset + localDof) = joint.tau[localDof];
+		}
+	}
+
+	// PhysX TGS applies ordinary external forces over the full simulation step
+	// once, then advances only constraint-corrected temporary poses per substep.
+	prepareABAScratch(articulation, scratch.articulation.aba);
+	forwardDynamicsABA(articulation,
+		scratch.appliedForces,
+		gravity,
+		scratch.articulation.aba,
+		scratch.forwardDynamicsData,
+		scratch.accelerations,
+		scratch.linkAccelerations);
+	articulation.integrateJointVelocities(scratch.accelerations, dt);
+	rigidBody.integrateVelocities(dt, settings.rigidBodyMomentumDampingRate);
+	articulation.updateKinematics();
+
+	scratch.candidatePairs.clear();
+	generateCandidatePairs(&articulation, &rigidBody, scratch.candidatePairs);
+	scratch.contacts.clear();
+	generateCandidatePairContacts(scratch.candidatePairs,
+		scratch.contacts,
+		settings.groundMaterial,
+		scratch.contactCandidates);
+	solveTGSConstraints(manifolds,
+		scratch.contacts,
+		articulation,
+		rigidBody,
+		dt,
+		scratch.articulation,
+		settings.tgs);
+
+	rigidBody.clearAccumulators();
+	for (Link& link : articulation.links) {
+		Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			joint.setAppliedForce(localDof, 0.0f);
+		}
+	}
+	return finiteArticulationState(articulation) && finiteRigidBodyState(rigidBody)
+			&& finiteContactState(scratch.contacts)
+		? StepStatus::Ok
+		: StepStatus::NonFiniteState;
+}
+
+inline StepStatus stepSimulation(ContactManifoldCache& manifolds,
+	Articulation& articulation,
+	RigidBody& rigidBody,
+	const SimulationSettings& settings,
+	SimulationScratch& scratch) {
+	return settings.solverType == SolverType::TGS
+		? stepTGS(manifolds, articulation, rigidBody, settings, scratch)
+		: stepPGS(manifolds, articulation, rigidBody, settings, scratch);
 }

@@ -14,9 +14,9 @@ Collision detection emits ContactPoint rows. Each row stores one witness on each
 body, and the solver should push along normalWorld until the relative normal
 velocity is non-penetrating.
 
-PGS solves those rows by measuring current relative velocity, computing the
-impulse change for one row, clamping the accumulated impulse to legal
-contact/friction limits, and applying only the impulse delta immediately.
+The iterative solvers measure current relative velocity, compute the impulse
+change for one row, clamp the accumulated impulse to legal contact/friction
+limits, and apply only the impulse delta immediately.
 
 The manifold layer in contact_manifold.h builds on this file by preserving
 lambdas between frames for warm starting. This file intentionally keeps the core
@@ -24,7 +24,7 @@ row math direct and visible. Signed separation lets contacts inside the
 contact-offset shell approach their rest distance without hovering.
 
 Mini glossary:
-- normalLambda: accumulated normal impulse. PGS updates totals, then applies
+- normalLambda: accumulated normal impulse. The solver updates totals, then applies
   only the delta each iteration.
 - K: effective inverse mass; maps contact impulse to contact velocity change.
 - bias: target separating velocity used to correct visible overlap.

@@ -15,7 +15,7 @@ cache gives those rows memory by:
 2. matching new contacts against cached anchors next frame,
 3. refreshing still-valid cached points that collision detection missed,
 4. rebuilding friction patches and anchors,
-5. warm-starting PGS with cached impulses,
+5. warm-starting the selected iterative solver with cached impulses,
 6. writing solved impulses back for the next frame,
 7. pruning stale points, patches, and manifolds.
 
@@ -940,7 +940,7 @@ struct ContactManifoldCache {
 		return frictionAnchorRows;
 	}
 
-	// Apply warm-started patch friction before the PGS iterations begin.
+	// Apply warm-started patch friction before solver iterations begin.
 	void applyFrictionAnchorWarmStart(
 		std::vector<FrictionAnchorSolverRow>& frictionAnchorRows, ArticulationScratch& scratch) {
 		for (FrictionAnchorSolverRow& solveRow : frictionAnchorRows) {
@@ -951,7 +951,7 @@ struct ContactManifoldCache {
 		}
 	}
 
-	// Normal lambdas change during PGS, so friction limits must track the latest support.
+	// Normal lambdas change during solving, so friction limits track the latest support.
 	void refreshFrictionAnchorNormalLambda(
 		FrictionAnchorSolverRow& solveRow, const std::vector<ContactPoint>& contacts) const {
 		if (solveRow.manifoldIndex < 0

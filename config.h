@@ -28,6 +28,8 @@ static constexpr float STATIC_FRICTION = 0.6f;
 static constexpr float DYNAMIC_FRICTION = 0.45f;
 static constexpr int SOLVER_POSITION_ITERATIONS = 50;
 static constexpr int SOLVER_VELOCITY_ITERATIONS = 1;
+static constexpr int TGS_POSITION_ITERATIONS = 4;
+static constexpr int TGS_VELOCITY_ITERATIONS = 1;
 static constexpr float MAX_CONTACT_IMPULSE = 5.0f;
 static constexpr float JOINT_LIMIT_ERP = 0.8f;
 static constexpr float DEFAULT_MAX_JOINT_VELOCITY = 100.0f;
@@ -53,6 +55,19 @@ struct PGSSolverSettings {
 	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD;
 	float maximumDepenetrationVelocity = MAX_DEPENETRATION_VELOCITY;
 	float jointLimitErp = JOINT_LIMIT_ERP;
+};
+
+// Values consumed together by one temporal Gauss-Seidel solve.
+struct TGSSolverSettings {
+	int positionIterations = TGS_POSITION_ITERATIONS;
+	int velocityIterations = TGS_VELOCITY_ITERATIONS;
+	float restitutionVelocityThreshold = RESTITUTION_VELOCITY_THRESHOLD;
+	float maximumDepenetrationVelocity = MAX_DEPENETRATION_VELOCITY;
+};
+
+enum class SolverType {
+	PGS = 0,
+	TGS = 1,
 };
 
 // Values controlling contact persistence between physics steps.
@@ -126,7 +141,9 @@ struct SimulationSettings {
 	float physicsDt = PHYSICS_DT;
 	Eigen::Vector3f gravity = Eigen::Vector3f(0.0f, 0.0f, GRAVITY_ACCELERATION);
 	float rigidBodyMomentumDampingRate = RIGID_BODY_MOMENTUM_DAMPING_RATE;
+	SolverType solverType = SolverType::PGS;
 	PGSSolverSettings pgs;
+	TGSSolverSettings tgs;
 	ContactManifoldSettings contactManifold;
 	ContactMaterial groundMaterial;
 };

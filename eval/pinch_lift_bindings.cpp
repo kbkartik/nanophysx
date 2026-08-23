@@ -223,9 +223,17 @@ PYBIND11_MODULE(_nano_pinch_lift, module) {
 	py::enum_<StepStatus>(module, "StepStatus")
 		.value("OK", StepStatus::Ok)
 		.value("NON_FINITE_STATE", StepStatus::NonFiniteState);
+	py::enum_<SolverType>(module, "SolverType")
+		.value("PGS", SolverType::PGS)
+		.value("TGS", SolverType::TGS);
 
 	py::class_<NanoPinchLiftCore>(module, "NanoPinchLiftCore")
-		.def(py::init<>())
+		.def(py::init<SolverType, int, int, int, int>(),
+			py::arg("solver_type") = SolverType::PGS,
+			py::arg("pgs_position_iterations") = SOLVER_POSITION_ITERATIONS,
+			py::arg("pgs_velocity_iterations") = SOLVER_VELOCITY_ITERATIONS,
+			py::arg("tgs_position_iterations") = TGS_POSITION_ITERATIONS,
+			py::arg("tgs_velocity_iterations") = TGS_VELOCITY_ITERATIONS)
 		.def("clear_transient_state", &NanoPinchLiftCore::clearTransientState)
 		.def("step", &stepFromPython, py::arg("substeps") = 1)
 		.def_property_readonly(

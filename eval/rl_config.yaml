@@ -17,6 +17,11 @@ training:
   anneal_learning_rate: true
 
 environment:
+  solver: tgs
+  pgs_position_iterations: 50
+  pgs_velocity_iterations: 1
+  tgs_position_iterations: 24
+  tgs_velocity_iterations: 1
   decimation: 10
   residual_action_coefficient: 0.1
   episode_length_steps: 500

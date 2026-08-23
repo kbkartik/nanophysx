@@ -44,8 +44,8 @@ struct ContactPoint {
 	float restDistance = 0.0f;	// Combined shape rest offsets, units: m.
 	float penetration = 0.0f;	// Overlap relative to restDistance, units: m.
 
-	// PGS stores accumulated impulses so each iteration can clamp the total and
-	// apply only the delta. Units: N*s.
+	// Both iterative solvers store accumulated impulses so each iteration can
+	// clamp the total and apply only the delta. Units: N*s.
 	float normalLambda = 0.0f;
 	float maxNormalImpulse = MAX_CONTACT_IMPULSE;
 	float frictionLambda0 = 0.0f;

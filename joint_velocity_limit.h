@@ -21,7 +21,7 @@ struct JointVelocityLimitState {
 
 // Match PhysX articulation setup: if any active DOF starts above its velocity
 // limit, scale every active joint velocity by one common ratio. This happens
-// once before ABA; the PGS rows below handle velocities generated afterward.
+// once before ABA; the solver rows below handle velocities generated afterward.
 inline float preScaleJointVelocitiesToLimits(Articulation& articulation) {
 	float ratio = 1.0f;
 	for (const Link& link : articulation.links) {
