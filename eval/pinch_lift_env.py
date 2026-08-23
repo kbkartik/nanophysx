@@ -40,9 +40,10 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
 
     metadata: ClassVar = {"render_modes": []}
 
-    def __init__(self, config: dict | None = None) -> None:
+    def __init__(self, config: dict | None = None, *, terminate_on_success: bool = True) -> None:
         values = load_rl_config()["environment"] if config is None else config
         self.config = SimpleNamespace(**values)
+        self._terminate_on_success = terminate_on_success
         solver_name = str(self.config.solver).lower()
         solver_types = {"pgs": _binding.SolverType.PGS, "tgs": _binding.SolverType.TGS}
         if solver_name not in solver_types:
@@ -277,7 +278,7 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
         )
         reward = (
             self.dt * (state_reward - regularization)
-            + self.config.reward_success_bonus * float(is_success)
+            + self.config.reward_success_bonus * float(is_success and self._terminate_on_success)
             - self.config.reward_failure_penalty * float(failure_reason != "none")
         )
         return float(reward)
@@ -304,7 +305,7 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
         cube_position = np.asarray(self.cube.position, dtype=np.float32)
         failure_reason = self._failure_reason(cube_position)
         is_success = failure_reason == "none" and lift_height >= self.config.success_lift_height
-        terminated = is_success or failure_reason != "none"
+        terminated = failure_reason != "none" or (is_success and self._terminate_on_success)
         truncated = not terminated and self._episode_step >= self.config.episode_length_steps
         return is_success, failure_reason, terminated, truncated
 

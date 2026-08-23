@@ -232,10 +232,13 @@ def latest_checkpoint() -> Path:
 
 
 def load_policy(
-    checkpoint_path: Path, seed: int | None
+    checkpoint_path: Path, seed: int | None, steps: int | None
 ) -> tuple[NanoPinchLiftEnv, Agent, np.ndarray, int]:
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
-    environment = NanoPinchLiftEnv(checkpoint["environment_config"])
+    environment_config = checkpoint["environment_config"].copy()
+    if steps is not None:
+        environment_config["episode_length_steps"] = steps
+    environment = NanoPinchLiftEnv(environment_config, terminate_on_success=False)
     agent = Agent(environment.observation_space.shape[0], environment.action_space.shape[0])
     agent.load_state_dict(checkpoint["agent"])
     agent.eval()
@@ -269,12 +272,13 @@ def capture_state(environment: NanoPinchLiftEnv) -> dict[str, np.ndarray]:
 
 
 def record_episode(
-    checkpoint_path: Path, seed: int | None
+    checkpoint_path: Path, seed: int | None, steps: int | None
 ) -> tuple[list[dict[str, Any]], dict[str, float | int | bool | str]]:
-    environment, agent, observation, reset_seed = load_policy(checkpoint_path, seed)
+    environment, agent, observation, reset_seed = load_policy(checkpoint_path, seed, steps)
     frames = [frame(0.0, capture_state(environment))]
     episode_return = 0.0
     maximum_lift = 0.0
+    is_success = False
 
     while True:
         with torch.no_grad():
@@ -282,6 +286,7 @@ def record_episode(
         observation, reward, terminated, truncated, info = environment.step(command)
         episode_return += reward
         maximum_lift = max(maximum_lift, info["lift_height"])
+        is_success = is_success or info["is_success"]
         info["reward"] = reward
         info["episode_return"] = episode_return
         frames.append(frame(info["step"] * environment.dt, capture_state(environment), info))
@@ -293,7 +298,7 @@ def record_episode(
         "steps": info["step"],
         "episode_return": episode_return,
         "maximum_lift": maximum_lift,
-        "is_success": info["is_success"],
+        "is_success": is_success,
         "failure_reason": info["failure_reason"],
     }
     return frames, summary
@@ -303,13 +308,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Visualize a trained pinch-and-lift policy.")
     parser.add_argument("--checkpoint", type=Path, help="Defaults to the newest checkpoint.")
     parser.add_argument("--seed", type=int, help="Defaults to the training seed.")
+    parser.add_argument(
+        "--steps", type=int, help="Total visualization steps; defaults to the checkpoint value."
+    )
     parser.add_argument("--speed", type=float, default=2.0, help="Playback multiplier.")
     args = parser.parse_args()
     if args.speed <= 0.0:
         parser.error("--speed must be greater than zero")
+    if args.steps is not None and args.steps <= 0:
+        parser.error("--steps must be greater than zero")
 
     checkpoint_path = (args.checkpoint or latest_checkpoint()).resolve()
-    frames, summary = record_episode(checkpoint_path, args.seed)
+    frames, summary = record_episode(checkpoint_path, args.seed, args.steps)
     outcome = "success" if summary["is_success"] else summary["failure_reason"]
     print(f"checkpoint={checkpoint_path}")
     print(
