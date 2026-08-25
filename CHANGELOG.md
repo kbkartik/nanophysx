@@ -1,5 +1,158 @@
 # Changelog
 
+## 2026-08-25 - Repository organization
+
+- Separated the fixed-scope physics engine and public `nanosim` package from the downstream
+  pinch-and-lift task.
+- Organized physics headers under `src/engine/`, controllers under `src/controllers/`, the Python
+  package under `src/nanosim/`, and the task under `tasks/pinch_lift/`.
+
+## 2026-08-23 - Core physics engine
+
+### Added
+
+- Added a selectable Temporal Gauss-Seidel (TGS) solver alongside PGS. TGS prepares constraint
+  responses once, advances temporary poses after each position iteration, and resolves contacts,
+  friction, drives, joint limits, and joint-velocity limits against the accumulated temporal motion.
+- Replaced the box-only SAT path with a unified convex collision pipeline for boxes and capsules,
+  using GJK/EPA witness generation and feature clipping where applicable. Collision shapes now
+  carry contact/rest offsets and contact materials with configurable friction and restitution
+  combine modes.
+- Expanded reduced-coordinate articulation dynamics with per-DOF velocity limits; static, dynamic,
+  and viscous joint friction; reflected joint inertia (armature); and articulation-scaled constraint
+  force mixing for contact and joint rows.
+- Added explicit articulation link-pair self-collision candidates and shape-aware contact generation
+  for articulation links, dynamic rigid bodies, and the ground plane.
+- Reused ABA, impulse-response, collision, contact, and constraint scratch storage across simulation
+  steps to remove repeated solver-path allocations.
+
+### Fixed
+
+- Corrected PGS pose integration to use velocities captured after the position phase. Restitution-only
+  velocity-phase impulses no longer incorrectly advance rigid-body or articulation poses.
+- Corrected contact targets so fast closing impacts use restitution while slow or resting contacts use
+  penetration correction, and capped the maximum depenetration velocity to prevent excessive bias
+  impulses.
+- Reworked persistent contact manifolds and strong-friction anchors, contact reduction, patch grouping,
+  and PGS row ordering to keep coherent contact patches and solve drives/limits before dynamic and
+  static contacts.
+- Corrected articulated hand-link mass properties so capsule collision geometry uses matching capsule
+  inertia instead of box-derived inertia.
+
+## 2026-07-07 - Adding thumb and other capabilities
+
+### Added capabilities
+
+#### 1. Explicit candidate pairs for an articulation, box, and ground
+
+- **Pipeline position:** Candidate-pair selection immediately before
+  narrowphase collision detection.
+- **Input and output:** The input is one articulation and one dynamic box. The
+  output is the complete shape-pair list for the current scene.
+- **Added behavior:** Every articulation link is paired with the cube, the cube
+  is paired with the static ground, and every articulation link is paired with
+  the ground. For a three-link index finger this produces seven pairs.
+- **Deliberate exclusions:** No reversed duplicates, ground/ground pair,
+  link/link self-collision, or generic articulation/articulation pair is
+  generated.
+- **Why it matters:** Narrowphase can only create contacts for pairs it receives.
+  This scene-owned whitelist guarantees articulation/box, box/ground, and
+  articulation/ground coverage without requiring a general broadphase.
+- **Scope:** The helper includes every link in the supplied articulation,
+  including links on multiple branches. It performs no spatial culling.
+
+#### 2. Explicit end-to-end PGS step for articulation, cube, and ground
+
+- **Pipeline position:** Frame-level orchestration around dynamics, collision,
+  constraint solving, and integration.
+- **Input and output:** The input is the current articulation state, dynamic
+  cube state, persistent manifold cache, timestep, gravity, and solver settings.
+  The output is the advanced articulation and cube state, the solved current
+  contacts, and updated cross-frame contact and friction memory.
+- **Added behavior:** One frame now performs the following sequence:
+
+  1. refresh articulation kinematics and rigid-body auxiliary values,
+  2. accumulate gravity and external forces,
+  3. compute unconstrained articulation and rigid-body velocities,
+  4. build the fixed-scene candidate list and generate contacts at the current
+     poses,
+  5. refresh manifolds and prepare contact, friction, drive, and limit rows,
+  6. solve position iterations,
+  7. switch contact rows to their unbiased velocity-phase form,
+  8. solve velocity iterations and write back persistent impulses,
+  9. integrate rigid and articulation poses exactly once, and
+  10. refresh derived state and clear per-step force inputs.
+- **Why it matters:** The individual algorithms previously had no single caller
+  that established their required order. Correct narrowphase and solver code is
+  insufficient if unconstrained velocities, cache updates, constraint phases,
+  or pose integration occur in the wrong sequence.
+- **PGS boundary:** Pose integration does not occur inside position iterations.
+  Per-iteration pose advancement belongs to a separate TGS design.
+- **Scope:** This step intentionally supports one articulation, one dynamic box,
+  and one implicit static ground plane. It is not yet a general scene or
+  multi-articulation island step.
+
+#### 3. Solver-induced joint velocity deltas are reflected in accelerations
+
+- **Pipeline position:** End of the PGS constraint solve, before pose
+  integration.
+- **Added behavior:** The solver now snapshots joint velocities before contact,
+  friction, drive, and limit rows run. After the solve, each joint acceleration
+  includes the constraint-induced velocity delta divided by the timestep.
+- **Why it matters:** Contacts, drives, and limits can change joint velocities
+  after unconstrained ABA has produced `qdd`. Folding those velocity changes back
+  into `qdd` keeps the reported acceleration state consistent with the final
+  constrained velocity that will be integrated.
+- **PGS boundary:** This remains a velocity-level PGS solve. It updates
+  accelerations and refreshes kinematics after solving, but does not advance
+  articulation poses inside the constraint iterations.
+
+#### 4. Numbered tree articulation construction
+
+- **Pipeline position:** Articulation setup before kinematics, dynamics, or
+  contact solving.
+- **Added behavior:** Articulations can now be constructed from `TreeLink` and
+  `ArticulationTree` data. Links are numbered in parent-before-child order, each
+  joint records explicit `parentLink` and `childLink` indices, and the flattened
+  articulation tracks whether the topology is serial or branched.
+- **Why it matters:** A hand-like articulation needs more than a single
+  parent-child chain. The numbered tree representation provides one flattened
+  storage layout that tree kinematics, ABA, and impulse response can all traverse.
+
+#### 5. Tree link velocity propagation
+
+- **Pipeline position:** Kinematic refresh and joint-velocity twist
+  reconstruction.
+- **Added behavior:** Link poses and local twists now propagate through explicit
+  joint parent/child topology. The helper that reconstructs link twists from a
+  joint-velocity vector uses the same tree traversal.
+- **Why it matters:** Branches no longer rely on the old serial-chain assumption
+  that link index also implied the only possible parent. Each child link pulls
+  pose and velocity from its recorded parent link or from the fixed base.
+
+#### 6. ABA setup and forward dynamics over tree topology
+
+- **Pipeline position:** Articulated-body forward dynamics.
+- **Added behavior:** The articulated-inertia setup pass, zero-acceleration bias
+  initialization, backward bias-force accumulation, and outward acceleration
+  recovery all traverse explicit parent/child joint links.
+- **Why it matters:** Tree-structured articulations can now use the same reduced
+  coordinate ABA path as serial chains. Bias terms and articulated inertias
+  propagate through branches by numbered tree order instead of by the removed
+  `Link::parent` field.
+
+#### 7. Tree-aware articulation impulse response plumbing
+
+- **Pipeline position:** Contact, effective-mass, and joint-constraint impulse
+  response queries.
+- **Added behavior:** Impulse response is split into an inward articulated
+  impulse projection and an outward velocity-recovery pass. Branched
+  articulations use the full-tree recovery path, while serial chains keep the
+  existing base-to-contact path recovery.
+- **Why it matters:** Contacts and internal joint constraints can query the same
+  parent/child topology-aware response code. The obsolete `Link::parent` field is
+  removed from tracked articulation state.
+
 ## 2026-07-01 - Contact and articulation solver correctness
 
 This release corrects the collision, manifold, friction, and coupled-drive
@@ -336,117 +489,3 @@ impulse used next frame.
    deliberate grasping choice, not as an unresolved mistake.
 4. The tradeoff is additional solver work compared with PhysX's default
    final-three-position-iteration schedule.
-
-## 2026-07-07 - Adding thumb and other capabilities
-
-### Added capabilities
-
-#### 1. Explicit candidate pairs for an articulation, box, and ground
-
-- **Pipeline position:** Candidate-pair selection immediately before
-  narrowphase collision detection.
-- **Input and output:** The input is one articulation and one dynamic box. The
-  output is the complete shape-pair list for the current scene.
-- **Added behavior:** Every articulation link is paired with the cube, the cube
-  is paired with the static ground, and every articulation link is paired with
-  the ground. For a three-link index finger this produces seven pairs.
-- **Deliberate exclusions:** No reversed duplicates, ground/ground pair,
-  link/link self-collision, or generic articulation/articulation pair is
-  generated.
-- **Why it matters:** Narrowphase can only create contacts for pairs it receives.
-  This scene-owned whitelist guarantees articulation/box, box/ground, and
-  articulation/ground coverage without requiring a general broadphase.
-- **Scope:** The helper includes every link in the supplied articulation,
-  including links on multiple branches. It performs no spatial culling.
-
-#### 2. Explicit end-to-end PGS step for articulation, cube, and ground
-
-- **Pipeline position:** Frame-level orchestration around dynamics, collision,
-  constraint solving, and integration.
-- **Input and output:** The input is the current articulation state, dynamic
-  cube state, persistent manifold cache, timestep, gravity, and solver settings.
-  The output is the advanced articulation and cube state, the solved current
-  contacts, and updated cross-frame contact and friction memory.
-- **Added behavior:** One frame now performs the following sequence:
-
-  1. refresh articulation kinematics and rigid-body auxiliary values,
-  2. accumulate gravity and external forces,
-  3. compute unconstrained articulation and rigid-body velocities,
-  4. build the fixed-scene candidate list and generate contacts at the current
-     poses,
-  5. refresh manifolds and prepare contact, friction, drive, and limit rows,
-  6. solve position iterations,
-  7. switch contact rows to their unbiased velocity-phase form,
-  8. solve velocity iterations and write back persistent impulses,
-  9. integrate rigid and articulation poses exactly once, and
-  10. refresh derived state and clear per-step force inputs.
-- **Why it matters:** The individual algorithms previously had no single caller
-  that established their required order. Correct narrowphase and solver code is
-  insufficient if unconstrained velocities, cache updates, constraint phases,
-  or pose integration occur in the wrong sequence.
-- **PGS boundary:** Pose integration does not occur inside position iterations.
-  Per-iteration pose advancement belongs to a separate TGS design.
-- **Scope:** This step intentionally supports one articulation, one dynamic box,
-  and one implicit static ground plane. It is not yet a general scene or
-  multi-articulation island step.
-
-#### 3. Solver-induced joint velocity deltas are reflected in accelerations
-
-- **Pipeline position:** End of the PGS constraint solve, before pose
-  integration.
-- **Added behavior:** The solver now snapshots joint velocities before contact,
-  friction, drive, and limit rows run. After the solve, each joint acceleration
-  includes the constraint-induced velocity delta divided by the timestep.
-- **Why it matters:** Contacts, drives, and limits can change joint velocities
-  after unconstrained ABA has produced `qdd`. Folding those velocity changes back
-  into `qdd` keeps the reported acceleration state consistent with the final
-  constrained velocity that will be integrated.
-- **PGS boundary:** This remains a velocity-level PGS solve. It updates
-  accelerations and refreshes kinematics after solving, but does not advance
-  articulation poses inside the constraint iterations.
-
-#### 4. Numbered tree articulation construction
-
-- **Pipeline position:** Articulation setup before kinematics, dynamics, or
-  contact solving.
-- **Added behavior:** Articulations can now be constructed from `TreeLink` and
-  `ArticulationTree` data. Links are numbered in parent-before-child order, each
-  joint records explicit `parentLink` and `childLink` indices, and the flattened
-  articulation tracks whether the topology is serial or branched.
-- **Why it matters:** A hand-like articulation needs more than a single
-  parent-child chain. The numbered tree representation provides one flattened
-  storage layout that tree kinematics, ABA, and impulse response can all traverse.
-
-#### 5. Tree link velocity propagation
-
-- **Pipeline position:** Kinematic refresh and joint-velocity twist
-  reconstruction.
-- **Added behavior:** Link poses and local twists now propagate through explicit
-  joint parent/child topology. The helper that reconstructs link twists from a
-  joint-velocity vector uses the same tree traversal.
-- **Why it matters:** Branches no longer rely on the old serial-chain assumption
-  that link index also implied the only possible parent. Each child link pulls
-  pose and velocity from its recorded parent link or from the fixed base.
-
-#### 6. ABA setup and forward dynamics over tree topology
-
-- **Pipeline position:** Articulated-body forward dynamics.
-- **Added behavior:** The articulated-inertia setup pass, zero-acceleration bias
-  initialization, backward bias-force accumulation, and outward acceleration
-  recovery all traverse explicit parent/child joint links.
-- **Why it matters:** Tree-structured articulations can now use the same reduced
-  coordinate ABA path as serial chains. Bias terms and articulated inertias
-  propagate through branches by numbered tree order instead of by the removed
-  `Link::parent` field.
-
-#### 7. Tree-aware articulation impulse response plumbing
-
-- **Pipeline position:** Contact, effective-mass, and joint-constraint impulse
-  response queries.
-- **Added behavior:** Impulse response is split into an inward articulated
-  impulse projection and an outward velocity-recovery pass. Branched
-  articulations use the full-tree recovery path, while serial chains keep the
-  existing base-to-contact path recovery.
-- **Why it matters:** Contacts and internal joint constraints can query the same
-  parent/child topology-aware response code. The obsolete `Link::parent` field is
-  removed from tracked articulation state.

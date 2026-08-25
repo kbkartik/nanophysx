@@ -1,22 +1,31 @@
 [build-system]
-requires = ["scikit-build-core", "pybind11"]
+requires = ["scikit-build-core==1.0.3", "pybind11==3.1.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "nanosim-pinch-lift"
+name = "nanosim"
 version = "0.1.0"
-description = "NanoSim pinch and lift Gymnasium environment"
-requires-python = ">=3.10"
-dependencies = ["gymnasium", "numpy", "PyYAML>=6.0"]
+description = "Compact educational robotics physics engine"
+requires-python = ">=3.11"
+dependencies = ["numpy==2.4.6"]
 
-[project.optional-dependencies]
-train = ["tensorboard>=2.10", "torch>=2.4", "tqdm>=4.66"]
-visualize = ["matplotlib>=3.8", "torch>=2.4"]
+[dependency-groups]
+dev = [
+    "gymnasium==1.3.0",
+    "matplotlib==3.11.1",
+    "pre-commit==4.6.2",
+    "pybind11==3.1.0",
+    "PyYAML==6.0.3",
+    "ruff==0.16.2",
+    "tensorboard==2.21.0",
+    "torch==2.13.0",
+    "tqdm==4.70.0",
+]
 
 [tool.scikit-build]
 cmake.source-dir = "."
-wheel.packages = ["eval/pinch_lift_env.py"]
+wheel.packages = ["src/nanosim"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"

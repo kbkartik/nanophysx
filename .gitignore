@@ -5,3 +5,4 @@ pseudocode/
 tests/
 __pycache__/
 runs/
+CMakeFiles/
