@@ -1049,10 +1049,12 @@ inline int generateConvexPlaneContactCandidates(const ConvexShape& shapeA,
 	float contactDistance,
 	std::vector<ContactCandidate>& contacts) {
 	const int startCount = static_cast<int>(contacts.size());
-	const Vec3 normal = normalizedOrZero(planeNormal);
+	const float planeScale = 1.0f / planeNormal.norm();
+	const Vec3 normal = planeNormal * planeScale;
+	const float offset = planeOffset * planeScale;
 	const Vec3 corePoint = convexCoreSupportWorld(shapeA, bodyPoseA, -normal);
 	const Vec3 pointA = corePoint - normal * shapeA.margin;
-	const float separation = dot(pointA, normal) - planeOffset;
+	const float separation = dot(pointA, normal) - offset;
 	if (separation > contactDistance) {
 		return 0;
 	}
@@ -1065,7 +1067,7 @@ inline int generateConvexPlaneContactCandidates(const ConvexShape& shapeA,
 	}
 	for (int index = 0; index < feature.count; ++index) {
 		const Vec3 featurePoint = feature.points[index];
-		const float featureSeparation = dot(featurePoint, normal) - planeOffset;
+		const float featureSeparation = dot(featurePoint, normal) - offset;
 		appendContactCandidate(contacts,
 			featurePoint,
 			featurePoint - normal * featureSeparation,
