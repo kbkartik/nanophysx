@@ -106,6 +106,7 @@ struct CachedFrictionAnchor {
 
 // A group of nearby contacts that share friction memory through up to two anchors.
 struct CachedFrictionPatch {
+	Vec3 normalLocalA = Vec3(0.0f, 0.0f, 1.0f);
 	Vec3 normalLocalB = Vec3(0.0f, 0.0f, 1.0f);
 	float muStatic = 0.6f;
 	float muDynamic = 0.45f;
