@@ -14,6 +14,9 @@ struct Simulation {
 		RigidBody rigidBodyValue,
 		const SimulationSettings& settingsValue = {})
 		: settings(settingsValue), articulation(articulationValue), rigidBody(rigidBodyValue) {
+		// Establish the derived-pose invariant even when a C++ caller changed public
+		// articulation state directly before transferring it into the simulation.
+		articulation.updateKinematics();
 		manifolds.settings = settings.contactManifold;
 	}
 	Simulation(const Simulation&) = delete;

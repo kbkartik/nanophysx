@@ -228,7 +228,11 @@ struct Articulation {
 		if (childLink > 0 && parentLink != childLink - 1) {
 			serialChain = false;
 		}
-		return appendLink(link, joint, parentLink);
+		const int addedLink = appendLink(link, joint, parentLink);
+		// Link poses are queryable immediately after construction, matching the
+		// eager refresh performed by the public base-pose and joint-state setters.
+		updateKinematics();
+		return addedLink;
 	}
 
 	int linkCount() const {
