@@ -12,8 +12,8 @@ enum class ConvexCoreType {
 
 struct ConvexShape {
 	ConvexCoreType coreType = ConvexCoreType::Box;
-	Vec3 halfExtents = Vec3::Zero();
-	float halfLength = 0.0f;
+	Vec3 halfExtents = Vec3::Zero();  // Box half extents along local x, y, z.
+	float halfLength = 0.0f;		  // Segment half length along local z.
 	float margin = 0.0f;
 	float contactOffset = 0.00025f;
 	float restOffset = 0.0f;

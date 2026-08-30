@@ -149,7 +149,7 @@ def check_pinch_lift(solver: str) -> None:
     require(is_success and failure_reason == "none", "lift threshold must indicate success")
     require(not terminated and not truncated, "success must not end an episode")
     grasp = action(environment, PINCH_LIFT)
-    reset_cube_position = environment.cube.position.copy()
+    reset_cube_position_w = environment.cube.position.copy()
     maximum_lift = 0.0
     maximum_contact_pinch = 0.0
     maximum_cube_xy_displacement = 0.0
@@ -172,7 +172,7 @@ def check_pinch_lift(solver: str) -> None:
         maximum_lift = max(maximum_lift, info["lift_height"])
         maximum_contact_pinch = max(maximum_contact_pinch, info["contact_pinch"])
         expected_cube_xy_displacement = float(
-            np.linalg.norm(environment.cube.position[:2] - reset_cube_position[:2])
+            np.linalg.norm(environment.cube.position[:2] - reset_cube_position_w[:2])
         )
         expected_cube_xy_drift_penalty = np.tanh(
             expected_cube_xy_displacement / environment.config.cube_xy_drift_kernel_width

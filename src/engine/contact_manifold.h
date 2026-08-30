@@ -87,6 +87,7 @@ inline bool contactBodyUsesCapsule(const ContactBody& body) {
 }
 
 // Store anchors in body-local space so they survive ordinary body motion.
+// A static contact body's local frame is defined to be W.
 inline Vec3 bodyLocalPoint(const ContactBody& body, const Vec3& pointWorld) {
 	switch (body.type) {
 		case ContactBodyType::Static:
@@ -107,7 +108,7 @@ inline Vec3 bodyLocalPoint(const ContactBody& body, const Vec3& pointWorld) {
 	return pointWorld;
 }
 
-// Reproject a persistent anchor into the current frame.
+// Reproject a persistent body-local anchor into W.
 inline Vec3 bodyWorldPoint(const ContactBody& body, const Vec3& pointLocal) {
 	switch (body.type) {
 		case ContactBodyType::Static:
@@ -125,7 +126,8 @@ inline Vec3 bodyWorldPoint(const ContactBody& body, const Vec3& pointLocal) {
 	return pointLocal;
 }
 
-// Transform directions without applying body translation.
+// Transform a W-resolved direction into body-local components without translation.
+// A static contact body's local frame is W.
 inline Vec3 bodyLocalVector(const ContactBody& body, const Vec3& vectorWorld) {
 	switch (body.type) {
 		case ContactBodyType::Static:
@@ -144,6 +146,7 @@ inline Vec3 bodyLocalVector(const ContactBody& body, const Vec3& vectorWorld) {
 }
 
 inline Vec3 bodyWorldVector(const ContactBody& body, const Vec3& vectorLocal) {
+	// Transform body-local components into W without translation.
 	switch (body.type) {
 		case ContactBodyType::Static:
 			return vectorLocal;

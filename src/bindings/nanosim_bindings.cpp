@@ -22,6 +22,8 @@ py::array_t<float> arrayFromVec3(const Vec3& value) {
 }
 
 py::array_t<float> arrayFromQuat(const Quat& value) {
+	// Public quaternion arrays are [w, x, y, z]. Pose quaternions are q_WF:
+	// they rotate vectors from the body/link/base frame F into world W.
 	py::array_t<float> array(4);
 	float* data = array.mutable_data();
 	data[0] = value.w();
@@ -79,6 +81,7 @@ float checkedNonnegativeFloat(float value, const char* argumentName) {
 }
 
 Quat checkedQuaternion(const py::array& array, const char* argumentName) {
+	// Read the public [w, x, y, z] order; Eigen's constructor has the same argument order.
 	const Eigen::VectorXf values = checkedFloatVector(array, 4, argumentName);
 	const Quat quaternion(values(0), values(1), values(2), values(3));
 	if (quaternion.squaredNorm() == 0.0f) {
@@ -118,6 +121,7 @@ BodyProperties makeCapsuleBodyPropertiesFromPython(float mass, float halfLength,
 Joint makeRevoluteJointFromPython(const py::array& axisArray,
 	const py::array& parentComToJointArray,
 	const py::array& jointToChildComArray) {
+	// axis and joint_to_child_com are child-local; parent_com_to_joint is parent-local.
 	const Vec3 axis = checkedVec3(axisArray, "axis");
 	if (axis.squaredNorm() == 0.0f) {
 		throw py::value_error("axis must have nonzero length");
@@ -155,6 +159,7 @@ void addSelfCollisionPairFromPython(Articulation& articulation, int linkA, int l
 
 void setBasePoseFromPython(
 	Articulation& articulation, const py::array& positionArray, const py::array& orientationArray) {
+	// position is p_WBase and orientation is q_WBase (base -> world).
 	articulation.basePoseWorld.p = checkedVec3(positionArray, "position");
 	articulation.basePoseWorld.q = checkedQuaternion(orientationArray, "orientation");
 	articulation.updateKinematics();
@@ -206,6 +211,7 @@ void setJointStateFromPython(
 
 py::tuple linkPoseFromPython(const Articulation& articulation, int linkId) {
 	checkLinkId(articulation, linkId);
+	// Return (p_WL, q_WL): link origin in world and link components -> world components.
 	const Transform3 pose = linkPose(articulation, linkId);
 	return py::make_tuple(arrayFromVec3(pose.p), arrayFromQuat(pose.q));
 }
@@ -225,6 +231,7 @@ void setRigidBodyStateFromPython(RigidBody& body,
 	const py::array& orientationArray,
 	const py::array& linearVelocityArray,
 	const py::array& angularVelocityArray) {
+	// Pose is T_WB; both velocity arrays are resolved in world W.
 	Transform3 pose = identityTransform3();
 	pose.p = checkedVec3(positionArray, "position");
 	pose.q = checkedQuaternion(orientationArray, "orientation");
@@ -240,6 +247,8 @@ StepStatus stepFromPython(Simulation& simulation) {
 }
 
 py::tuple articulationRigidBodyContactsFromPython(Simulation& simulation, int linkId) {
+	// Return world-resolved normal forces acting on the requested articulation
+	// link and the corresponding articulation-link witness positions in world.
 	checkLinkId(simulation.articulation, linkId);
 	const ContactBody articulationBody =
 		makeArticulationLinkContactBody(&simulation.articulation, linkId);

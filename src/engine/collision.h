@@ -31,6 +31,7 @@ inline const BodyProperties& collisionBodyProperties(const ContactBody& body) {
 }
 
 inline Transform3 collisionBodyPose(const ContactBody& body) {
+	// Collision geometry is centered in the body/link frame, so its pose is T_WB/T_WL.
 	if (body.type == ContactBodyType::RigidBody) {
 		return {body.rigid->position, body.rigid->orientation};
 	}

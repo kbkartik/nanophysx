@@ -30,8 +30,8 @@ struct PGSSolveState {
 
 struct PGSSolveResult {
 	Eigen::VectorXf postPositionPhaseJointVelocities;
-	Vec3 postPositionPhaseLinearVelocity = Vec3::Zero();
-	Vec3 postPositionPhaseAngularVelocity = Vec3::Zero();
+	Vec3 postPositionPhaseLinearVelocity = Vec3::Zero();   // Free-body velocity in W.
+	Vec3 postPositionPhaseAngularVelocity = Vec3::Zero();  // Free-body velocity in W.
 };
 
 // Reusable per environment buffers owned by one simulation.
@@ -40,6 +40,7 @@ struct SimulationScratch {
 	Eigen::VectorXf accelerations;
 	ArticulationScratch articulation;
 	std::vector<ForwardDynamicsLinkData> forwardDynamicsData;
+	// Each spatial acceleration is resolved in its corresponding link frame.
 	std::vector<SpatialVec> linkAccelerations;
 	std::vector<CollisionCandidatePair> candidatePairs;
 	std::vector<ContactCandidate> contactCandidates;

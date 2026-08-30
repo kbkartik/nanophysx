@@ -91,15 +91,15 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
             self.config.cube_xy_drift_kernel_width, "cube_xy_drift_kernel_width"
         )
 
-        raw_normal_force, raw_contact_positions = self.scene.contact_sensor_values()
-        self.normal_force_w = np.zeros_like(raw_normal_force)
+        raw_normal_force_w, raw_contact_positions_w = self.scene.contact_sensor_values()
+        self.normal_force_w = np.zeros_like(raw_normal_force_w)
         self.contact_force_metric_names = tuple(
             f"{link_name}_magnitude" for link_name in self.config.contact_sensor_link_names
         )
-        self.contact_force_magnitudes = np.zeros(raw_normal_force.shape[0], dtype=np.float32)
-        self.contact_positions_w = raw_contact_positions.copy()
-        self.normal_force_samples = np.zeros(
-            (self.scene.contact_force_history_length,) + raw_normal_force.shape,
+        self.contact_force_magnitudes = np.zeros(raw_normal_force_w.shape[0], dtype=np.float32)
+        self.contact_positions_w = raw_contact_positions_w.copy()
+        self.normal_force_samples_w = np.zeros(
+            (self.scene.contact_force_history_length,) + raw_normal_force_w.shape,
             dtype=np.float32,
         )
         self.normal_force_sample_index = 0
@@ -127,10 +127,12 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
             self.hand.joint_positions, dtype=np.float32
         ).copy()
         self.zero_joint_velocities = np.zeros(dof_count, dtype=np.float32)
-        self.default_cube_position = np.asarray(self.cube.position, dtype=np.float32).copy()
-        self.default_cube_orientation = np.asarray(self.cube.orientation, dtype=np.float32).copy()
-        self.zero_linear_velocity = np.zeros(3, dtype=np.float32)
-        self.zero_angular_velocity = np.zeros(3, dtype=np.float32)
+        self.default_cube_position_w = np.asarray(self.cube.position, dtype=np.float32).copy()
+        # Orientation suffix _w means the body orientation is expressed in W;
+        # mathematically this quaternion is q_WB (body components -> world).
+        self.default_cube_orientation_w = np.asarray(self.cube.orientation, dtype=np.float32).copy()
+        self.zero_linear_velocity_w = np.zeros(3, dtype=np.float32)
+        self.zero_angular_velocity_w = np.zeros(3, dtype=np.float32)
         self.accumulated_action = np.zeros(dof_count, dtype=np.float32)
         self.reward_metrics = np.zeros(len(REWARD_METRIC_NAMES), dtype=np.float32)
         self.reward_terms = np.zeros(len(REWARD_TERM_NAMES), dtype=np.float32)
@@ -149,10 +151,10 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
         self.hand.set_joint_state(self.default_joint_positions, self.zero_joint_velocities)
         self.hand.set_joint_position_targets(self.default_joint_positions)
         self.cube.set_state(
-            self.default_cube_position,
-            self.default_cube_orientation,
-            self.zero_linear_velocity,
-            self.zero_angular_velocity,
+            self.default_cube_position_w,
+            self.default_cube_orientation_w,
+            self.zero_linear_velocity_w,
+            self.zero_angular_velocity_w,
         )
         self.accumulated_action.fill(0.0)
         self.clear_contact_sensor()
@@ -179,9 +181,9 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
         if not self.observation_space.contains(observation):
             return self.failed_step()
 
-        lift_height = float(self.cube.position[2] - self.reset_cube_position[2])
+        lift_height = float(self.cube.position[2] - self.reset_cube_position_w[2])
         cube_xy_displacement = float(
-            np.linalg.norm(self.cube.position[:2] - self.reset_cube_position[:2])
+            np.linalg.norm(self.cube.position[:2] - self.reset_cube_position_w[:2])
         )
         cube_xy_drift_penalty = self.cube_xy_drift_potential(cube_xy_displacement)
         is_success, failure_reason, terminated, truncated = self.termination(lift_height)
@@ -215,23 +217,26 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
         )
         normalized_velocities = self.normalized_joint_velocities()
 
-        cube_position = np.asarray(self.cube.position, dtype=np.float32)
-        cube_orientation = unit_quaternion(self.cube.orientation)
-        if cube_orientation[0] < 0.0:
-            cube_orientation *= -1.0
-        normalized_contact_forces = self.normalized_contact_forces()
+        cube_position_w = np.asarray(self.cube.position, dtype=np.float32)
+        cube_orientation_w = unit_quaternion(self.cube.orientation)  # q_WB, [w, x, y, z].
+        if cube_orientation_w[0] < 0.0:
+            cube_orientation_w *= -1.0
+        normalized_contact_forces_w = self.normalized_contact_forces()
 
+        # Layout: normalized joint q, normalized joint qd, p_WB [m], q_WB
+        # [w, x, y, z], v_WB [m/s], omega_WB [rad/s], two contact forces
+        # resolved in W, then the previous normalized action.
         return np.ascontiguousarray(
             np.concatenate(
                 (
                     normalized_positions,
                     normalized_velocities,
-                    cube_position,
-                    np.clip(cube_orientation, -1.0, 1.0),
+                    cube_position_w,
+                    np.clip(cube_orientation_w, -1.0, 1.0),
                     self.cube.linear_velocity,
                     self.cube.angular_velocity,
-                    normalized_contact_forces[0],
-                    normalized_contact_forces[1],
+                    normalized_contact_forces_w[0],
+                    normalized_contact_forces_w[1],
                     self.accumulated_action,
                 )
             ),
@@ -351,45 +356,45 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
     # Terminations
 
     def termination(self, lift_height: float) -> tuple[bool, str, bool, bool]:
-        cube_position = np.asarray(self.cube.position, dtype=np.float32)
-        failure_reason = self.failure_reason(cube_position)
+        cube_position_w = np.asarray(self.cube.position, dtype=np.float32)
+        failure_reason = self.failure_reason(cube_position_w)
         is_success = failure_reason == "none" and lift_height >= self.config.success_lift_height
         terminated = failure_reason != "none"
         truncated = not terminated and self.episode_step >= self.config.episode_length_steps
         return is_success, failure_reason, terminated, truncated
 
-    def failure_reason(self, cube_position: np.ndarray) -> str:
-        displacement = float(np.linalg.norm(cube_position - self.reset_cube_position))
+    def failure_reason(self, cube_position_w: np.ndarray) -> str:
+        displacement = float(np.linalg.norm(cube_position_w - self.reset_cube_position_w))
         if displacement > self.config.workspace_radius:
             return "workspace_escape"
-        if cube_position[2] < self.config.minimum_cube_center_height:
+        if cube_position_w[2] < self.config.minimum_cube_center_height:
             return "cube_below_minimum_height"
         return "none"
 
     # Miscellaneous
 
     def clear_contact_sensor(self) -> None:
-        self.normal_force_samples.fill(0.0)
+        self.normal_force_samples_w.fill(0.0)
         self.normal_force_sample_index = 0
         self.normal_force_w.fill(0.0)
         self.contact_force_magnitudes.fill(0.0)
         self.contact_positions_w.fill(np.nan)
 
     def update_contact_sensor(self) -> None:
-        raw_normal_force, contact_positions = self.scene.contact_sensor_values()
-        self.normal_force_samples[self.normal_force_sample_index] = raw_normal_force
+        raw_normal_force_w, contact_positions_w = self.scene.contact_sensor_values()
+        self.normal_force_samples_w[self.normal_force_sample_index] = raw_normal_force_w
         self.normal_force_sample_index = (
             self.normal_force_sample_index + 1
         ) % self.scene.contact_force_history_length
-        self.normal_force_w[:] = np.mean(self.normal_force_samples, axis=0)
-        self.contact_positions_w[:] = contact_positions
+        self.normal_force_w[:] = np.mean(self.normal_force_samples_w, axis=0)
+        self.contact_positions_w[:] = contact_positions_w
 
     def reset_episode(self) -> None:
         self.episode_step = 0
         self.episode_success = False
         self.reward_metrics.fill(0.0)
         self.reward_terms.fill(0.0)
-        self.reset_cube_position = np.asarray(self.cube.position, dtype=np.float32).copy()
+        self.reset_cube_position_w = np.asarray(self.cube.position, dtype=np.float32).copy()
         self.lift_height = 0.0
 
     def info(

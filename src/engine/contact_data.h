@@ -27,19 +27,22 @@ struct ContactBody {
 
 // A contact row stores geometry, material data, solver coefficients, and
 // accumulated impulses for one normal constraint and two tangent directions.
+// All uncached geometry and solver directions below are resolved in world W.
 struct ContactPoint {
-	// A positive normal impulse pushes bodyA along +normalWorld and bodyB along
-	// -normalWorld.
+	// normalWorld points from B toward A. A positive normal impulse pushes A
+	// along +normalWorld and B along -normalWorld.
 	ContactBody bodyA;
 	ContactBody bodyB;
 
-	Vec3 pointAWorld = Vec3::Zero();  // Body A witness, units: m.
-	Vec3 pointBWorld = Vec3::Zero();  // Body B witness, units: m.
-	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
-	Vec3 tangent0World = Vec3(1.0f, 0.0f, 0.0f);
+	Vec3 pointAWorld = Vec3::Zero();			  // A witness position resolved in W; units: m.
+	Vec3 pointBWorld = Vec3::Zero();			  // B witness position resolved in W; units: m.
+	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);	  // Unit B -> A direction in W.
+	Vec3 tangent0World = Vec3(1.0f, 0.0f, 0.0f);  // Unit tangent in W.
+	// tangent1World = normalWorld x tangent0World, so (t0, t1, normal) is right-handed.
 	Vec3 tangent1World = Vec3(0.0f, 1.0f, 0.0f);
 
-	float separation = 0.0f;	// Positive gap, negative overlap, units: m.
+	// dot(pointAWorld - pointBWorld, normalWorld): positive gap, negative overlap.
+	float separation = 0.0f;	// units: m.
 	float restDistance = 0.0f;	// Combined shape rest offsets, units: m.
 	float penetration = 0.0f;	// Overlap relative to restDistance, units: m.
 
@@ -81,10 +84,11 @@ struct ContactPoint {
 
 // Persistent normal-contact memory for one body-pair anchor.
 struct CachedContactPoint {
-	Vec3 localPointA = Vec3::Zero();  // units: m
-	Vec3 localPointB = Vec3::Zero();  // units: m
-	Vec3 normalLocalB = Vec3(0.0f, 0.0f, 1.0f);
-	Vec3 pointWorld = Vec3::Zero();	 // units: m
+	// Body-local means the body's frame, or W for a static body.
+	Vec3 localPointA = Vec3::Zero();			 // A witness resolved in A-local; units: m.
+	Vec3 localPointB = Vec3::Zero();			 // B witness resolved in B-local; units: m.
+	Vec3 normalLocalB = Vec3(0.0f, 0.0f, 1.0f);	 // B -> A normal in B-local.
+	Vec3 pointWorld = Vec3::Zero();				 // Current A witness resolved in W; units: m.
 
 	float separation = 0.0f;		  // units: m
 	float restDistance = 0.0f;		  // units: m
@@ -96,9 +100,10 @@ struct CachedContactPoint {
 
 // Persistent friction memory for one representative point in a friction patch.
 struct CachedFrictionAnchor {
-	Vec3 localPointA = Vec3::Zero();  // units: m
-	Vec3 localPointB = Vec3::Zero();  // units: m
-	Vec3 pointWorld = Vec3::Zero();	  // units: m
+	// Body-local means the body's frame, or W for a static body.
+	Vec3 localPointA = Vec3::Zero();  // Anchor resolved in A-local; units: m.
+	Vec3 localPointB = Vec3::Zero();  // Anchor resolved in B-local; units: m.
+	Vec3 pointWorld = Vec3::Zero();	  // Current anchor position resolved in W; units: m.
 	// Store friction memory as a world vector because tangent axes are rebuilt
 	// from the current contact normal each frame.
 	Vec3 cachedFrictionImpulseWorld = Vec3::Zero();	 // units: N*s
@@ -106,6 +111,7 @@ struct CachedFrictionAnchor {
 
 // A group of nearby contacts that share friction memory through up to two anchors.
 struct CachedFrictionPatch {
+	// B -> A normal stored in both body-local frames, or W for a static body.
 	Vec3 normalLocalA = Vec3(0.0f, 0.0f, 1.0f);
 	Vec3 normalLocalB = Vec3(0.0f, 0.0f, 1.0f);
 	float muStatic = 0.6f;

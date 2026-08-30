@@ -7,10 +7,12 @@
 #include "spatial_math.h"
 
 // Physical and collision properties shared by free bodies and articulated links.
-// Their runtime pose and velocity state remains separate.
+// The body/link frame origin is the center of mass, and the centered collision
+// shape uses the same frame; there is no independent shape-local pose.
+// Runtime pose and velocity state remains separate.
 struct BodyProperties {
 	float mass = 0.0f;				  // units: kg
-	Mat3 inertiaBody = Mat3::Zero();  // units: kg*m^2
+	Mat3 inertiaBody = Mat3::Zero();  // In body axes about COM; units: kg*m^2.
 	ConvexShape collisionShape;
 	float maxContactImpulse = 0.0f;	 // units: N*s
 };
@@ -59,10 +61,10 @@ inline BodyProperties makeCapsuleBodyProperties(float mass, float halfLength, fl
 RigidBody follows Baraff's "Rigid Body Simulation I" state layout:
 
   Y(t) = [x(t), q(t), P(t), L(t)]
-  x: center of mass in world space
-  q: unit quaternion orientation
-  P: linear momentum
-  L: angular momentum
+  x = p_WB: center of mass in world coordinates
+  q = q_WB: body components -> world components
+  P: linear momentum resolved in world
+  L: angular momentum resolved in world
 
 Derived velocity and inertia values are updated from that state, and
 integration uses symplectic Euler: update momenta, recompute velocities, then
@@ -73,22 +75,22 @@ struct RigidBody {
 	BodyProperties properties;
 
 	// Primary state.
-	Vec3 position = Vec3::Zero();  // units: m
-	Quat orientation = Quat::Identity();
-	Vec3 linearMomentum = Vec3::Zero();	  // units: kg*m/s
-	Vec3 angularMomentum = Vec3::Zero();  // units: kg*m^2/s
+	Vec3 position = Vec3::Zero();		  // p_WB, world coordinates; units: m.
+	Quat orientation = Quat::Identity();  // q_WB: body -> world.
+	Vec3 linearMomentum = Vec3::Zero();	  // World; units: kg*m/s.
+	Vec3 angularMomentum = Vec3::Zero();  // World; units: kg*m^2/s.
 
 	// Derived inverse properties.
 	float inverseMass = 0.0f;				 // units: 1/kg
-	Mat3 inverseInertiaBody = Mat3::Zero();	 // units: 1/(kg*m^2)
+	Mat3 inverseInertiaBody = Mat3::Zero();	 // Body frame; units: 1/(kg*m^2).
 
 	// Derived quantities from the current state.
-	Vec3 linearVelocity = Vec3::Zero();	  // units: m/s
-	Vec3 angularVelocity = Vec3::Zero();  // units: rad/s
-	Mat3 I_inv = Mat3::Zero();			  // units: 1/(kg*m^2)
+	Vec3 linearVelocity = Vec3::Zero();	  // World; units: m/s.
+	Vec3 angularVelocity = Vec3::Zero();  // World; units: rad/s.
+	Mat3 I_inv = Mat3::Zero();			  // World axes; units: 1/(kg*m^2).
 
-	Vec3 forceAccum = Vec3::Zero();	  // units: N
-	Vec3 torqueAccum = Vec3::Zero();  // units: N*m
+	Vec3 forceAccum = Vec3::Zero();	  // World; units: N.
+	Vec3 torqueAccum = Vec3::Zero();  // World about COM; units: N*m.
 
 	void updateVelocities() {
 		linearVelocity = linearMomentum * inverseMass;
@@ -143,7 +145,7 @@ struct RigidBody {
 
 		position += postPositionPhaseLinearVelocity * dt;
 
-		// Integrate qdot = 0.5 * [0, angularVelocity] * q.
+		// angular velocity is world-resolved: qdot_WB = 0.5 * [0, omega_W] * q_WB.
 		Quat omegaQuat(0.f,
 			postPositionPhaseAngularVelocity.x(),
 			postPositionPhaseAngularVelocity.y(),
@@ -165,9 +167,9 @@ struct RigidBody {
 };
 
 struct RigidBodyState {
-	Transform3 pose = identityTransform3();
-	Vec3 linearVelocity = Vec3::Zero();
-	Vec3 angularVelocity = Vec3::Zero();
+	Transform3 pose = identityTransform3();	 // T_WB.
+	Vec3 linearVelocity = Vec3::Zero();		 // World.
+	Vec3 angularVelocity = Vec3::Zero();	 // World.
 };
 
 inline RigidBodyState rigidBodyState(const RigidBody& body) {

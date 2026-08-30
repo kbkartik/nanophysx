@@ -9,13 +9,15 @@
 #include "convex_shape.h"
 
 struct ContactCandidate {
+	// All geometry is resolved in W; normalWorld points from B toward A.
 	Vec3 pointAWorld = Vec3::Zero();
 	Vec3 pointBWorld = Vec3::Zero();
-	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);	// From B toward A.
-	float separation = 0.0f;					// Positive gap, negative overlap.
+	Vec3 normalWorld = Vec3(0.0f, 0.0f, 1.0f);
+	float separation = 0.0f;  // Positive gap, negative overlap.
 };
 
 struct ConvexWitness {
+	// All geometry is resolved in W; normalWorld points from B toward A.
 	bool valid = false;
 	Vec3 pointAWorld = Vec3::Zero();
 	Vec3 pointBWorld = Vec3::Zero();

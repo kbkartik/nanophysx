@@ -58,9 +58,21 @@ inline Vec3 rotationVectorFromQuat(const Quat& q) {
 	return axisAngle.axis() * axisAngle.angle();
 }
 
+/*
+Frame notation used throughout nanoSim:
+- T_AB is the pose of frame B relative to frame A.
+- q_AB and R_AB rotate components from B into A: v_A = R_AB * v_B.
+- p_AB is the vector from A's origin to B's origin, resolved in A.
+- Transform3 holding T_AB therefore maps a point as x_A = p_AB + R_AB * x_B.
+- "World", "Local", and "InChild" suffixes name the frame in which components
+  are resolved; they do not name the direction of a transform.
+
+Rotations use Eigen's right-handed active quaternion convention. Composition
+follows matrix order: q_AC = q_AB * q_BC.
+*/
 struct Transform3 {
-	Vec3 p = Vec3::Zero();	// units: m
-	Quat q = Quat::Identity();
+	Vec3 p = Vec3::Zero();		// p_AB, resolved in A; units: m.
+	Quat q = Quat::Identity();	// q_AB: B components -> A components.
 };
 
 inline Transform3 identityTransform3() {
@@ -87,16 +99,11 @@ using SpatialMat = Eigen::Matrix<float, 6, 6>;
 using RowSpatialVec = Eigen::Matrix<float, 1, 6>;
 
 /*
-Rotation / transform notation used by reduced-coordinate articulation:
-- q_ab rotates vectors expressed in frame b into frame a.
-- T_ab means "frame b relative to frame a".
-- A vector named "...InChild" is resolved in the child frame.
-
-With Eigen's quaternion convention, rotate(q_ab, v_b) returns v_a.
-
-Spatial motion stores angular velocity in rad/s followed by linear velocity in
-m/s. Spatial force stores force in N followed by torque in N*m. Spatial
-position offsets use m.
+Spatial motion stores [angular velocity; linear velocity], whereas spatial
+force stores [linear force; angular torque]. spatialTranspose() swaps the
+blocks before a motion-force dot product. Every block of a spatial quantity is
+resolved in the same frame, and its linear part is measured at that frame's
+origin. Spatial position offsets use m.
 */
 
 inline SpatialVec makeSpatial(const Vec3& a, const Vec3& b) {
@@ -141,7 +148,8 @@ inline RowSpatialVec spatialTranspose(const SpatialVec& s) {
 }
 
 inline SpatialMat getSpatialTransformationMat(const Mat3& R, const Vec3& p) {
-	// R: rotation from frame A to B; r is in frame B.
+	// X_BA maps motion at A's origin in A into motion at B's origin in B.
+	// R is R_BA (A components -> B); p is r_AB^B (A origin -> B origin, in B).
 	const Mat3 px = skew(p);
 	SpatialMat X = SpatialMat::Zero();
 	X.block<3, 3>(0, 0) = R;
@@ -155,6 +163,8 @@ inline SpatialMat getSpatialTransformationMat(const Quat& q, const Vec3& p) {
 }
 
 inline SpatialMat getInverseSpatialTransformationMat(const Mat3& R, const Vec3& p) {
+	// Inverse motion transform X_AB. With nanoSim's [force; torque] ordering,
+	// this same matrix maps a spatial force at B in B back to A in A.
 	const Mat3 Rt = R.transpose();
 	const Mat3 px = skew(p);
 	SpatialMat Xinv = SpatialMat::Zero();

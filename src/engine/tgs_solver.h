@@ -44,6 +44,7 @@ struct TGSDriveState {
 };
 
 struct TGSContactTemporalRow {
+	// Body-local witness positions; W is the local frame of a static body.
 	Vec3 localPointA = Vec3::Zero();
 	Vec3 localPointB = Vec3::Zero();
 	float initialGeometricError = 0.0f;
@@ -53,6 +54,7 @@ struct TGSContactTemporalRow {
 };
 
 struct TGSFrictionTemporalRow {
+	// Body-local anchor positions; W is the local frame of a static body.
 	Vec3 localPointA = Vec3::Zero();
 	Vec3 localPointB = Vec3::Zero();
 };
@@ -315,6 +317,9 @@ inline TGSContactTemporalRow prepareTGSContactPoint(ContactPoint& contact,
 	buildWorldTangents(
 		contact.normalWorld, velocityA - velocityB, contact.tangent0World, contact.tangent1World);
 
+	// PhysX-parity approximation: summing the two responses is exact only for
+	// independent systems. For two links of one articulation, the +j/-j relative
+	// response is K_AA - K_AB - K_BA + K_BB and requires a coupled self-response.
 	contact.effectiveInvMassMatrixWorld =
 		computeBodyEffectiveMass(contact.bodyA, contact.pointAWorld, scratch)
 		+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld, scratch);

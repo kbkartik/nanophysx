@@ -215,6 +215,9 @@ inline void prepareContactPoint(ContactPoint& contact,
 	buildWorldTangents(
 		contact.normalWorld, velocityA - velocityB, contact.tangent0World, contact.tangent1World);
 
+	// PhysX-parity approximation: summing the two responses is exact only for
+	// independent systems. For two links of one articulation, the +j/-j relative
+	// response is K_AA - K_AB - K_BA + K_BB and requires a coupled self-response.
 	const Mat3 K = computeBodyEffectiveMass(contact.bodyA, contact.pointAWorld, scratch)
 		+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld, scratch);
 	contact.effectiveInvMassMatrixWorld = K;

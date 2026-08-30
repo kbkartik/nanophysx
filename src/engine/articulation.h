@@ -16,6 +16,11 @@ Each link owns the joint that connects it to its parent. A root link's joint
 connects it to the fixed base. Multiple root links form branches from that
 shared base. Dynamics algorithms such as ABA operate on this state but live in
 their own headers.
+
+Frame symbols in this file are W = world, P = parent, C = child, and L = link.
+A physical link frame is its center-of-mass and collision frame. A virtual link
+is only a coordinate frame, so "Com" in shared joint field names means that
+virtual frame's origin. See spatial_math.h for the T_AB and q_AB convention.
 */
 
 constexpr int MaxJointDofs = 3;
@@ -69,14 +74,17 @@ struct Joint {
 	int parentLink = -1;
 	int childLink = -1;
 
-	// Joint-frame geometry, units: m. These are the conventional e and d vectors.
-	Vec3 parentComToJoint = Vec3::Zero();  // e: parent COM -> joint, in parent frame.
-	Vec3 jointToChildCom = Vec3::Zero();   // d: joint -> child COM, in child frame.
-	Quat restRotationParentToChild = Quat::Identity();
+	// Joint geometry. "COM" means frame origin when a participant is virtual.
+	Vec3 parentComToJoint = Vec3::Zero();				// e_P: P origin -> joint, in P; units: m.
+	Vec3 jointToChildCom = Vec3::Zero();				// d_C: joint -> C origin, in C; units: m.
+	Quat restRotationParentToChild = Quat::Identity();	// q_CP at q = 0: P -> C.
+	// Revolute axis resolved in C. Positive q and qd follow the right-hand rule about +axis.
 	Vec3 axis = Vec3(1.0f, 0.0f, 0.0f);
 
 	// Generalized state units: q rad, qd rad/s, qdd rad/s^2, tau N*m.
-	// Revolute joints use q[0]; spherical joints use qQuat.
+	// Revolute joints use q[0]. For a spherical joint, let C0 be C at rest:
+	// qQuat is q_C0C, the pose of current C relative to C0. Its rotation-vector
+	// components and qd axes are resolved in C.
 	Quat qQuat = Quat::Identity();
 	std::array<float, MaxJointDofs> q = {0.0f, 0.0f, 0.0f};
 	std::array<float, MaxJointDofs> qd = {0.0f, 0.0f, 0.0f};
@@ -105,9 +113,12 @@ struct Joint {
 	std::array<bool, MaxJointDofs> motorEnabled = {false, false, false};
 	std::array<bool, MaxJointDofs> dofLocked = {false, false, false};
 
-	// Current parent-to-child spatial transform data, refreshed by updateKinematics().
+	// Current parent-to-child coordinate transform q_CP, refreshed by updateKinematics():
+	// v_C = rotationParentToChild * v_P. It changes a vector's resolved frame from
+	// P to C; its conjugate q_PC is the child pose orientation relative to P.
 	Quat rotationParentToChild = Quat::Identity();
-	Vec3 parentComToChildComInChild = Vec3::Zero();	 // units: m
+	// r_PC^C: P origin -> C origin, resolved in C; units: m.
+	Vec3 parentComToChildComInChild = Vec3::Zero();
 
 	int dofCount() const {
 		return type == JointType::Revolute ? 1 : 3;
@@ -177,9 +188,12 @@ struct Joint {
 
 	void updateRelativeTransform() {
 		if (type == JointType::Revolute) {
+			// q_CP(q) = Rot_C(-q, axis) * q_CP(0). Its conjugate gives the
+			// right-handed positive child pose rotation q_PC used below.
 			rotationParentToChild =
 				(Quat(Eigen::AngleAxisf(-q[0], axis)) * restRotationParentToChild).normalized();
 		} else {
+			// q_CP = q_CC0 * q_C0P = conjugate(q_C0C) * q_C0P.
 			rotationParentToChild =
 				(qQuat.conjugate().normalized() * restRotationParentToChild).normalized();
 		}
@@ -188,6 +202,7 @@ struct Joint {
 	}
 
 	Transform3 relativeTransform() const {
+		// Return T_PC, the child pose relative to the parent.
 		Transform3 transform = identityTransform3();
 		transform.q = rotationParentToChild.conjugate().normalized();
 		transform.p = parentComToJoint + rotate(transform.q, jointToChildCom);
@@ -225,9 +240,10 @@ inline Joint makeSphericalJoint(const Vec3& parentComToJoint,
 struct Link {
 	BodyProperties properties;
 	Joint joint;
-	// Coordinate frame without mass or collision geometry.
+	// A virtual link is a coordinate frame without mass or collision geometry.
 	bool isVirtual = false;
-	Transform3 poseWorld = identityTransform3();
+	Transform3 poseWorld = identityTransform3();  // T_WL: link pose in world.
+	// [omega_L; v_L] at the link origin, with both components resolved in L.
 	SpatialVec twistLocal = SpatialVec::Zero();
 	float cfm = 0.0f;  // Scaled constraint response for the current solver step.
 
@@ -237,6 +253,7 @@ struct Link {
 };
 
 struct Articulation {
+	// T_WBase. The fixed base is the parent frame of every root link.
 	Transform3 basePoseWorld = identityTransform3();
 	std::vector<Link> links;
 	std::vector<std::array<int, 2>> selfCollisionLinkPairs;
@@ -309,19 +326,21 @@ struct Articulation {
 
 			const Transform3& parentPose =
 				joint.parentLink >= 0 ? links[joint.parentLink].poseWorld : basePoseWorld;
+			// q_WC = q_WP * q_PC, where q_PC = conjugate(q_CP).
 			child.poseWorld.q =
 				(parentPose.q * joint.rotationParentToChild.conjugate()).normalized();
 			child.poseWorld.p =
 				parentPose.p + rotate(child.poseWorld.q, joint.parentComToChildComInChild);
 
-			// parentToChildMotion is _i X_h, built from R and r.
+			// parentToChildMotion is X_CP: parent twist in P -> child twist in C,
+			// shifted from P's origin to C's origin.
 			const SpatialMat parentToChildMotion = getSpatialTransformationMat(
 				joint.rotationParentToChild, joint.parentComToChildComInChild);
 			SpatialVec parentVelocityInChild = SpatialVec::Zero();
 			if (joint.parentLink >= 0) {
 				parentVelocityInChild = parentToChildMotion * links[joint.parentLink].twistLocal;
 			}
-			// child.twistLocal stores omega_i and v_i.
+			// child.twistLocal stores [omega_C; v_C] at C's origin, in C.
 			child.twistLocal = parentVelocityInChild + jointVelocityLocal(joint.childLink);
 		}
 	}
@@ -373,6 +392,7 @@ struct Articulation {
 				joint.dofLocked[0] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset),
 				joint.dofLocked[1] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset + 1),
 				joint.dofLocked[2] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset + 2));
+			// angularVelocity is in C, so right multiplication applies a body-local increment.
 			const Quat deltaRotation = quatFromRotationVector(angularVelocity * dt);
 			joint.setOrientation((joint.qQuat * deltaRotation).normalized());
 		}

@@ -43,13 +43,14 @@ struct ContactManifoldSettings {
 // Model construction, controls, and application behavior are owned elsewhere.
 struct SimulationSettings {
 	float physicsDt = 0.002f;
-	Eigen::Vector3f gravity = Eigen::Vector3f(0.0f, 0.0f, -9.81f);
+	Eigen::Vector3f gravity = Eigen::Vector3f(0.0f, 0.0f, -9.81f);	// Resolved in world.
 	float rigidBodyMomentumDampingRate = 0.1f;
 	SolverType solverType = SolverType::PGS;
 	PGSSolverSettings pgs;
 	TGSSolverSettings tgs;
 	ContactManifoldSettings contactManifold;
-	// The ground plane satisfies dot(position, groundNormal) = groundOffset.
+	// World plane coefficients satisfy dot(position_W, groundNormal_W) = groundOffset.
+	// Collision normalizes both coefficients together.
 	Eigen::Vector3f groundNormal = Eigen::Vector3f(0.0f, 0.0f, 1.0f);
 	float groundOffset = 0.0f;
 	ContactMaterial groundMaterial;

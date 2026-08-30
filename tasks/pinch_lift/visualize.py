@@ -22,8 +22,10 @@ LINK_COLORS = ("#60a5fa", "#3b82f6", "#2563eb", "#fbbf24", "#f59e0b", "#d97706")
 CUBE_COLOR = "#a78bfa"
 
 
-def rotation_matrix(quaternion: np.ndarray) -> np.ndarray:
-    w, x, y, z = quaternion / np.linalg.norm(quaternion)
+def rotation_matrix(quaternion_w: np.ndarray) -> np.ndarray:
+    # The _w suffix says the orientation is expressed in W. More fully, q_WLocal
+    # maps object-local components into W; arrays store it as [w, x, y, z].
+    w, x, y, z = quaternion_w / np.linalg.norm(quaternion_w)
     return np.array(
         [
             [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
@@ -34,7 +36,7 @@ def rotation_matrix(quaternion: np.ndarray) -> np.ndarray:
 
 
 def box_faces(
-    position: np.ndarray, quaternion: np.ndarray, half_extents: np.ndarray
+    position_w: np.ndarray, quaternion_w: np.ndarray, half_extents: np.ndarray
 ) -> list[np.ndarray]:
     hx, hy, hz = half_extents
     local_vertices = np.array(
@@ -49,7 +51,7 @@ def box_faces(
             [-hx, hy, hz],
         ]
     )
-    vertices = local_vertices @ rotation_matrix(quaternion).T + position
+    vertices_w = local_vertices @ rotation_matrix(quaternion_w).T + position_w
     face_indices = (
         (0, 1, 2, 3),
         (4, 5, 6, 7),
@@ -58,11 +60,11 @@ def box_faces(
         (1, 2, 6, 5),
         (3, 0, 4, 7),
     )
-    return [vertices[list(indices)] for indices in face_indices]
+    return [vertices_w[list(indices)] for indices in face_indices]
 
 
 def capsule_faces(
-    position: np.ndarray, quaternion: np.ndarray, half_extents: np.ndarray
+    position_w: np.ndarray, quaternion_w: np.ndarray, half_extents: np.ndarray
 ) -> list[np.ndarray]:
     radius = half_extents[0]
     segment_half_length = max(half_extents[2] - radius, 0.0)
@@ -103,33 +105,33 @@ def capsule_faces(
                 )
             local_faces.append(face)
 
-    rotation = rotation_matrix(quaternion)
-    return [face @ rotation.T + position for face in local_faces]
+    rotation_w = rotation_matrix(quaternion_w)
+    return [face_l @ rotation_w.T + position_w for face_l in local_faces]
 
 
 def body_values(state: dict[str, Any], body: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    link_count = len(state["link_positions"])
+    link_count = len(state["link_positions_w"])
     if body < link_count:
-        position = state["link_positions"][body]
-        orientation = state["link_orientations"][body]
+        position_w = state["link_positions_w"][body]
+        orientation_w = state["link_orientations_w"][body]
         half_extents = HAND_LINK_HALF_EXTENTS[body]
     else:
-        position = state["cube_position"]
-        orientation = state["cube_orientation"]
+        position_w = state["cube_position_w"]
+        orientation_w = state["cube_orientation_w"]
         half_extents = CUBE_HALF_EXTENTS
-    return CM_PER_METER * position, orientation, CM_PER_METER * half_extents
+    return CM_PER_METER * position_w, orientation_w, CM_PER_METER * half_extents
 
 
 def body_faces(state: dict[str, Any], body: int) -> list[np.ndarray]:
-    position, orientation, half_extents = body_values(state, body)
-    if body < len(state["link_positions"]):
-        return capsule_faces(position, orientation, half_extents)
-    return box_faces(position, orientation, half_extents)
+    position_w_cm, orientation_w, half_extents_cm = body_values(state, body)
+    if body < len(state["link_positions_w"]):
+        return capsule_faces(position_w_cm, orientation_w, half_extents_cm)
+    return box_faces(position_w_cm, orientation_w, half_extents_cm)
 
 
 def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: float) -> None:
     first_state = frames[0]["state"]
-    link_count = len(first_state["link_positions"])
+    link_count = len(first_state["link_positions_w"])
     bodies = range(link_count + 1)
     colors = [*LINK_COLORS[:link_count], CUBE_COLOR]
     centers = np.array(
@@ -141,7 +143,7 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
     lower = centers.min(axis=0) - maximum_extent - 3.0
     upper = centers.max(axis=0) + maximum_extent + 3.0
     lower[2] = min(lower[2], 0.0)
-    initial_cube_position = body_values(first_state, link_count)[0]
+    initial_cube_position_w_cm = body_values(first_state, link_count)[0]
 
     figure = plt.figure(figsize=(10, 8))
     axes = figure.add_subplot(111, projection="3d")
@@ -192,7 +194,7 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
         joint_values = ", ".join(
             f"{np.degrees(float(value)):.1f}" for value in state["joint_positions"]
         )
-        cube_displacement = body_values(state, link_count)[0] - initial_cube_position
+        cube_displacement_w_cm = body_values(state, link_count)[0] - initial_cube_position_w_cm
         task_status = (
             f"\nreward={frame['reward']:.3f}, return={frame['episode_return']:.3f}"
             f"\nsuccess={frame['is_success']}"
@@ -202,8 +204,8 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
         status.set_text(
             f"time={frame['time']:.2f} s\n"
             f"q (deg)=({joint_values})\n"
-            f"cube displacement={np.linalg.norm(cube_displacement):.2f} cm\n"
-            f"cube lift={cube_displacement[2]:.2f} cm\n"
+            f"cube displacement={np.linalg.norm(cube_displacement_w_cm):.2f} cm\n"
+            f"cube lift={cube_displacement_w_cm[2]:.2f} cm\n"
             f"{task_status}"
         )
         return [*artists, status]
@@ -259,10 +261,10 @@ def capture_state(environment: NanoPinchLiftEnv) -> dict[str, np.ndarray]:
     link_poses = [environment.hand.link_pose(link_id) for link_id in HAND_PHYSICAL_LINK_IDS]
     return {
         "joint_positions": environment.hand.joint_positions,
-        "link_positions": np.asarray([pose[0] for pose in link_poses], dtype=np.float32),
-        "link_orientations": np.asarray([pose[1] for pose in link_poses], dtype=np.float32),
-        "cube_position": environment.cube.position,
-        "cube_orientation": environment.cube.orientation,
+        "link_positions_w": np.asarray([pose[0] for pose in link_poses], dtype=np.float32),
+        "link_orientations_w": np.asarray([pose[1] for pose in link_poses], dtype=np.float32),
+        "cube_position_w": environment.cube.position,
+        "cube_orientation_w": environment.cube.orientation,
     }
 
 

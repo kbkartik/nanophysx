@@ -4,6 +4,8 @@ import numpy as np
 
 import nanosim as ns
 
+# Frame convention: W is right-handed with +z up. Public quaternions are
+# [w, x, y, z] and map body/link coordinates into W.
 # Physics settings used by this scene.
 PHYSICS_DT = 0.002
 GRAVITY = np.asarray((0.0, 0.0, -9.81), dtype=np.float32)
@@ -198,6 +200,8 @@ def make_hand_joint(
 def make_right_hand(dof_names: tuple[str, ...], max_joint_velocity: float):
     hand = ns.Articulation()
     hand.cfm_scale = ARTICULATION_CFM_SCALE
+    # Joint axes are child-local. At the identity pose, links extend along -z;
+    # positive joint positions follow the right-hand rule about these axes.
     hinge_axis = vector(0.0, -1.0, 0.0)
     root_axis_x = vector(1.0, 0.0, 0.0)
     zero = vector(0.0, 0.0, 0.0)
@@ -398,18 +402,17 @@ class PinchLiftScene:
 
     def contact_sensor_values(self) -> tuple[np.ndarray, np.ndarray]:
         sensor_count = len(self.contact_sensor_link_ids)
-        normal_forces = np.zeros((sensor_count, 3), dtype=np.float32)
-        contact_positions = np.full(
+        # Both returned arrays are resolved in W; positions have units of meters.
+        normal_forces_w = np.zeros((sensor_count, 3), dtype=np.float32)
+        contact_positions_w = np.full(
             (sensor_count, CONTACT_SENSOR_POINT_CAPACITY, 3), np.nan, dtype=np.float32
         )
         for sensor_index, link_id in enumerate(self.contact_sensor_link_ids):
-            forces_world, positions_world = self.simulation.articulation_rigid_body_contacts(
-                link_id
-            )
-            forces_world = np.asarray(forces_world, dtype=np.float32)
-            positions_world = np.asarray(positions_world, dtype=np.float32)
-            for force_world in forces_world:
-                normal_forces[sensor_index] += force_world
-            position_count = min(positions_world.shape[0], CONTACT_SENSOR_POINT_CAPACITY)
-            contact_positions[sensor_index, :position_count] = positions_world[:position_count]
-        return normal_forces, contact_positions
+            forces_w, positions_w = self.simulation.articulation_rigid_body_contacts(link_id)
+            forces_w = np.asarray(forces_w, dtype=np.float32)
+            positions_w = np.asarray(positions_w, dtype=np.float32)
+            for force_w in forces_w:
+                normal_forces_w[sensor_index] += force_w
+            position_count = min(positions_w.shape[0], CONTACT_SENSOR_POINT_CAPACITY)
+            contact_positions_w[sensor_index, :position_count] = positions_w[:position_count]
+        return normal_forces_w, contact_positions_w
