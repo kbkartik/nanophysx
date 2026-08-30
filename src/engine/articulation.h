@@ -3,8 +3,6 @@
 #include <Eigen/Dense>
 #include <array>
 #include <cassert>
-#include <cmath>
-#include <stdexcept>
 #include <vector>
 
 #include "rigidbody.h"
@@ -23,20 +21,8 @@ is only a coordinate frame, so "Com" in shared joint field names means that
 virtual frame's origin. See spatial_math.h for the T_AB and q_AB convention.
 */
 
-constexpr int MaxJointDofs = 3;
+constexpr int MaxJointDofs = 1;
 using JointVector = Eigen::Matrix<float, MaxJointDofs, 1>;
-
-enum class JointType { Revolute, Spherical };
-
-constexpr float SPHERICAL_POSITION_LIMIT = 3.14159265358979323846f;
-
-inline void validateSphericalPosition(float position) {
-	if (!std::isfinite(position) || position < -SPHERICAL_POSITION_LIMIT
-		|| position > SPHERICAL_POSITION_LIMIT) {
-		throw std::invalid_argument(
-			"spherical joint positions, targets, and limits must be within [-pi, pi]");
-	}
-}
 
 inline SpatialVec spatialZeroAccelerationForceAtComFrame(
 	float mass, const Vec3& gravity, const SpatialVec& velocity, const Mat3& inertiaBody) {
@@ -69,7 +55,6 @@ inline SpatialVec spatialCoriolisAtComFrame(const SpatialVec& parentVelocity,
 }
 
 struct Joint {
-	JointType type = JointType::Revolute;
 	int dofOffset = 0;
 	int parentLink = -1;
 	int childLink = -1;
@@ -82,22 +67,17 @@ struct Joint {
 	Vec3 axis = Vec3(1.0f, 0.0f, 0.0f);
 
 	// Generalized state units: q rad, qd rad/s, qdd rad/s^2, tau N*m.
-	// Revolute joints use q[0]. For a spherical joint, let C0 be C at rest:
-	// qQuat is q_C0C, the pose of current C relative to C0. Its rotation-vector
-	// components and qd axes are resolved in C.
-	Quat qQuat = Quat::Identity();
-	std::array<float, MaxJointDofs> q = {0.0f, 0.0f, 0.0f};
-	std::array<float, MaxJointDofs> qd = {0.0f, 0.0f, 0.0f};
-	std::array<float, MaxJointDofs> qdd = {0.0f, 0.0f, 0.0f};
-	std::array<float, MaxJointDofs> tau = {0.0f, 0.0f, 0.0f};
+	std::array<float, MaxJointDofs> q = {0.0f};
+	std::array<float, MaxJointDofs> qd = {0.0f};
+	std::array<float, MaxJointDofs> qdd = {0.0f};
+	std::array<float, MaxJointDofs> tau = {0.0f};
 	// Reflected joint inertia, units: kg*m^2 for rotational DOFs.
 	std::array<float, MaxJointDofs> armature = {};
 
 	// Drive/limit units: targetQ and limits rad, targetQd rad/s,
 	// kp N*m/rad, kd N*m*s/rad, driveMaxForce N*m, and maxJointVelocity rad/s.
-	// Spherical targetQ is a local rotation vector.
-	std::array<float, MaxJointDofs> targetQ = {0.0f, 0.0f, 0.0f};
-	std::array<float, MaxJointDofs> targetQd = {0.0f, 0.0f, 0.0f};
+	std::array<float, MaxJointDofs> targetQ = {0.0f};
+	std::array<float, MaxJointDofs> targetQd = {0.0f};
 	std::array<float, MaxJointDofs> kp = {};
 	std::array<float, MaxJointDofs> kd = {};
 	std::array<float, MaxJointDofs> driveMaxForce = {};
@@ -106,12 +86,12 @@ struct Joint {
 	std::array<float, MaxJointDofs> dynamicFrictionEffort = {};
 	std::array<float, MaxJointDofs> viscousFrictionCoefficient = {};
 	// Negative and NaN values are invalid. Positive infinity disables the limit.
-	std::array<float, MaxJointDofs> maxJointVelocity = {100.0f, 100.0f, 100.0f};
+	std::array<float, MaxJointDofs> maxJointVelocity = {100.0f};
 	std::array<float, MaxJointDofs> limitLower = {};
 	std::array<float, MaxJointDofs> limitUpper = {};
-	std::array<bool, MaxJointDofs> limitsEnabled = {false, false, false};
-	std::array<bool, MaxJointDofs> motorEnabled = {false, false, false};
-	std::array<bool, MaxJointDofs> dofLocked = {false, false, false};
+	std::array<bool, MaxJointDofs> limitsEnabled = {false};
+	std::array<bool, MaxJointDofs> motorEnabled = {false};
+	std::array<bool, MaxJointDofs> dofLocked = {false};
 
 	// Current parent-to-child coordinate transform q_CP, refreshed by updateKinematics():
 	// v_C = rotationParentToChild * v_P. It changes a vector's resolved frame from
@@ -121,22 +101,13 @@ struct Joint {
 	Vec3 parentComToChildComInChild = Vec3::Zero();
 
 	int dofCount() const {
-		return type == JointType::Revolute ? 1 : 3;
+		return 1;
 	}
 
 	SpatialVec motionSubspace(int localDof) const {
 		assert(localDof >= 0 && localDof < dofCount());
-		Vec3 angularAxis = axis;
-		if (type == JointType::Spherical) {
-			angularAxis = Vec3::Zero();
-			angularAxis(localDof) = 1.0f;
-		}
-		const Vec3 linearAxis = cross(angularAxis, jointToChildCom);
-		return makeSpatialMotion(angularAxis, linearAxis);
-	}
-
-	void setOrientation(const Quat& orientation) {
-		qQuat = orientation.normalized();
+		const Vec3 linearAxis = cross(axis, jointToChildCom);
+		return makeSpatialMotion(axis, linearAxis);
 	}
 
 	void setVelocity(int localDof, float value) {
@@ -153,28 +124,12 @@ struct Joint {
 
 	void setLimitLower(int localDof, float value) {
 		assert(localDof >= 0 && localDof < dofCount());
-		if (type == JointType::Spherical) {
-			validateSphericalPosition(value);
-		}
 		limitLower[localDof] = value;
 	}
 
 	void setLimitUpper(int localDof, float value) {
 		assert(localDof >= 0 && localDof < dofCount());
-		if (type == JointType::Spherical) {
-			validateSphericalPosition(value);
-		}
 		limitUpper[localDof] = value;
-	}
-
-	void validatePositionLimits() const {
-		if (type != JointType::Spherical) {
-			return;
-		}
-		for (int localDof = 0; localDof < dofCount(); ++localDof) {
-			validateSphericalPosition(limitLower[localDof]);
-			validateSphericalPosition(limitUpper[localDof]);
-		}
 	}
 
 	void setDofLocked(int localDof, bool locked) {
@@ -187,16 +142,10 @@ struct Joint {
 	}
 
 	void updateRelativeTransform() {
-		if (type == JointType::Revolute) {
-			// q_CP(q) = Rot_C(-q, axis) * q_CP(0). Its conjugate gives the
-			// right-handed positive child pose rotation q_PC used below.
-			rotationParentToChild =
-				(Quat(Eigen::AngleAxisf(-q[0], axis)) * restRotationParentToChild).normalized();
-		} else {
-			// q_CP = q_CC0 * q_C0P = conjugate(q_C0C) * q_C0P.
-			rotationParentToChild =
-				(qQuat.conjugate().normalized() * restRotationParentToChild).normalized();
-		}
+		// q_CP(q) = Rot_C(-q, axis) * q_CP(0). Its conjugate gives the
+		// right-handed positive child pose rotation q_PC used below.
+		rotationParentToChild =
+			(Quat(Eigen::AngleAxisf(-q[0], axis)) * restRotationParentToChild).normalized();
 		parentComToChildComInChild =
 			jointToChildCom + rotate(rotationParentToChild, parentComToJoint);
 	}
@@ -215,25 +164,11 @@ inline Joint makeRevoluteJoint(const Vec3& axis,
 	const Vec3& jointToChildCom,
 	const Quat& restRotationParentToChild = Quat::Identity()) {
 	Joint joint;
-	joint.type = JointType::Revolute;
 	joint.axis = normalizedOrZero(axis);
 	assert(joint.axis.squaredNorm() > 0.0f);
 	joint.parentComToJoint = parentComToJoint;
 	joint.jointToChildCom = jointToChildCom;
 	joint.restRotationParentToChild = restRotationParentToChild.normalized();
-	return joint;
-}
-
-inline Joint makeSphericalJoint(const Vec3& parentComToJoint,
-	const Vec3& jointToChildCom,
-	const Quat& restRotationParentToChild = Quat::Identity(),
-	const Quat& orientation = Quat::Identity()) {
-	Joint joint;
-	joint.type = JointType::Spherical;
-	joint.parentComToJoint = parentComToJoint;
-	joint.jointToChildCom = jointToChildCom;
-	joint.restRotationParentToChild = restRotationParentToChild.normalized();
-	joint.qQuat = orientation.normalized();
 	return joint;
 }
 
@@ -279,7 +214,6 @@ struct Articulation {
    public:
 	int addLink(Link link, Joint joint, int parentLink) {
 		const int childLink = linkCount();
-		joint.validatePositionLimits();
 		if (childLink > 0 && parentLink != childLink - 1) {
 			serialChain = false;
 		}
@@ -345,27 +279,6 @@ struct Articulation {
 		}
 	}
 
-	JointVector sphericalRotationVectorComponents(int linkId, const Quat& orientation) const {
-		const Joint& joint = links[linkId].joint;
-		JointVector components = JointVector::Zero();
-		const Vec3 rotationVector = rotationVectorFromQuat(orientation);
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			components(localDof) =
-				spatialMotionAngular(joint.motionSubspace(localDof)).dot(rotationVector);
-		}
-		return components;
-	}
-
-	Quat sphericalQuatFromComponents(int linkId, const JointVector& components) const {
-		const Joint& joint = links[linkId].joint;
-		Vec3 rotationVector = Vec3::Zero();
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			rotationVector +=
-				spatialMotionAngular(joint.motionSubspace(localDof)) * components(localDof);
-		}
-		return quatFromRotationVector(rotationVector);
-	}
-
 	void integrateJointVelocities(const Eigen::VectorXf& accelerations, float dt) {
 		for (Link& link : links) {
 			Joint& joint = link.joint;
@@ -379,22 +292,11 @@ struct Articulation {
 
 	void integrateJointPositions(
 		float dt, const Eigen::VectorXf& postPositionPhaseJointVelocities) {
-		for (int linkId = 0; linkId < linkCount(); ++linkId) {
-			Joint& joint = links[linkId].joint;
-			if (joint.type == JointType::Revolute) {
-				if (!joint.dofLocked[0]) {
-					joint.q[0] += postPositionPhaseJointVelocities(joint.dofOffset) * dt;
-				}
-				continue;
+		for (Link& link : links) {
+			Joint& joint = link.joint;
+			if (!joint.dofLocked[0]) {
+				joint.q[0] += postPositionPhaseJointVelocities(joint.dofOffset) * dt;
 			}
-
-			const Vec3 angularVelocity(
-				joint.dofLocked[0] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset),
-				joint.dofLocked[1] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset + 1),
-				joint.dofLocked[2] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset + 2));
-			// angularVelocity is in C, so right multiplication applies a body-local increment.
-			const Quat deltaRotation = quatFromRotationVector(angularVelocity * dt);
-			joint.setOrientation((joint.qQuat * deltaRotation).normalized());
 		}
 	}
 };
@@ -429,15 +331,11 @@ inline ActiveJointState activeJointState(const Articulation& articulation) {
 	int activeDof = 0;
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
-		const JointVector components = joint.type == JointType::Spherical
-			? articulation.sphericalRotationVectorComponents(joint.childLink, joint.qQuat)
-			: JointVector::Zero();
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof]) {
 				continue;
 			}
-			state.positions(activeDof) =
-				joint.type == JointType::Spherical ? components(localDof) : joint.q[localDof];
+			state.positions(activeDof) = joint.q[localDof];
 			state.velocities(activeDof) = joint.qd[localDof];
 			++activeDof;
 		}
@@ -453,7 +351,6 @@ inline ActiveJointPositionLimits activeJointPositionLimits(const Articulation& a
 	int activeDof = 0;
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
-		joint.validatePositionLimits();
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof]) {
 				continue;
@@ -466,23 +363,6 @@ inline ActiveJointPositionLimits activeJointPositionLimits(const Articulation& a
 	return limits;
 }
 
-inline void validateActiveSphericalPositions(
-	const Articulation& articulation, const Eigen::Ref<const Eigen::VectorXf>& positions) {
-	int activeDof = 0;
-	for (const Link& link : articulation.links) {
-		const Joint& joint = link.joint;
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			if (joint.dofLocked[localDof]) {
-				continue;
-			}
-			if (joint.type == JointType::Spherical) {
-				validateSphericalPosition(positions(activeDof));
-			}
-			++activeDof;
-		}
-	}
-}
-
 inline void setActiveJointState(Articulation& articulation,
 	const Eigen::Ref<const Eigen::VectorXf>& positions,
 	const Eigen::Ref<const Eigen::VectorXf>& velocities) {
@@ -490,27 +370,16 @@ inline void setActiveJointState(Articulation& articulation,
 	assert(velocities.size() == activeDofCount(articulation));
 	assert(positions.allFinite());
 	assert(velocities.allFinite());
-	validateActiveSphericalPositions(articulation, positions);
 	int activeDof = 0;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		Joint& joint = articulation.links[linkId].joint;
-		JointVector components = joint.type == JointType::Spherical
-			? articulation.sphericalRotationVectorComponents(linkId, joint.qQuat)
-			: JointVector::Zero();
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof]) {
 				continue;
 			}
-			if (joint.type == JointType::Spherical) {
-				components(localDof) = positions(activeDof);
-			} else {
-				joint.q[localDof] = positions(activeDof);
-			}
+			joint.q[localDof] = positions(activeDof);
 			joint.setVelocity(localDof, velocities(activeDof));
 			++activeDof;
-		}
-		if (joint.type == JointType::Spherical) {
-			joint.setOrientation(articulation.sphericalQuatFromComponents(linkId, components));
 		}
 	}
 	articulation.updateKinematics();
@@ -520,7 +389,6 @@ inline void setJointPositionTargets(
 	Articulation& articulation, const Eigen::Ref<const Eigen::VectorXf>& positions) {
 	assert(positions.size() == activeDofCount(articulation));
 	assert(positions.allFinite());
-	validateActiveSphericalPositions(articulation, positions);
 	int activeDof = 0;
 	for (Link& link : articulation.links) {
 		Joint& joint = link.joint;

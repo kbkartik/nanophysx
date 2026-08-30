@@ -30,10 +30,9 @@ using JointSpatialVectors = std::array<SpatialVec, MaxJointDofs>;
 
 // Shared ABA setup.
 struct LinkABAScratch {
-	SpatialMat articulatedInertia = SpatialMat::Zero();	  // pseudocode: Ihat_i_A
-	SpatialMat parentToChildMotion = SpatialMat::Zero();  // pseudocode: _i X_h
-	JointSpatialVectors projectedInertia = {
-		SpatialVec::Zero(), SpatialVec::Zero(), SpatialVec::Zero()};  // Ihat_i_A * s_i
+	SpatialMat articulatedInertia = SpatialMat::Zero();			  // pseudocode: Ihat_i_A
+	SpatialMat parentToChildMotion = SpatialMat::Zero();		  // pseudocode: _i X_h
+	JointSpatialVectors projectedInertia = {SpatialVec::Zero()};  // Ihat_i_A * s_i
 	JointMatrix jointInertia = JointMatrix::Zero();			// D_i = S_i^T Ihat_i_A S_i + armature
 	JointMatrix inverseJointInertia = JointMatrix::Zero();	// inv(D_i)
 	SpatialMat jointProjection = SpatialMat::Identity();	// 1 - Ihat_i_A S_i D_i^-1 S_i^T
@@ -93,8 +92,7 @@ struct LinkImpulseResponseBasis {
 inline void prepareJointABATerms(
 	const Articulation& articulation, int linkId, LinkABAScratch& linkScratch) {
 	const Joint& joint = articulation.links[linkId].joint;
-	JointSpatialVectors fullProjectedInertia = {
-		SpatialVec::Zero(), SpatialVec::Zero(), SpatialVec::Zero()};
+	JointSpatialVectors fullProjectedInertia = {SpatialVec::Zero()};
 	JointMatrix solverJointInertia = JointMatrix::Zero();
 
 	// Build Ihat_i_A * s_i while excluding locked DOFs from the solver data.
@@ -123,14 +121,8 @@ inline void prepareJointABATerms(
 	}
 
 	// Invert the active joint-space inertia block.
-	if (joint.dofCount() == 1) {
-		linkScratch.inverseJointInertia(0, 0) =
-			1.0f / std::max(MIN_JOINT_INERTIA, solverJointInertia(0, 0));
-	} else {
-		const int dofs = joint.dofCount();
-		linkScratch.inverseJointInertia.topLeftCorner(dofs, dofs) =
-			solverJointInertia.topLeftCorner(dofs, dofs).inverse();
-	}
+	linkScratch.inverseJointInertia(0, 0) =
+		1.0f / std::max(MIN_JOINT_INERTIA, solverJointInertia(0, 0));
 
 	// Form the reduction from propagateImpulse and treeFwdDynamics.
 	linkScratch.jointProjection = SpatialMat::Identity();

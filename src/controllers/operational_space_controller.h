@@ -61,15 +61,7 @@ inline Eigen::VectorXf generalizedJointPositions(const Articulation& articulatio
 	Eigen::VectorXf positions = Eigen::VectorXf::Zero(articulation.dofCount());
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
-		if (joint.type == JointType::Spherical) {
-			const JointVector components =
-				articulation.sphericalRotationVectorComponents(joint.childLink, joint.qQuat);
-			for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-				positions(joint.dofOffset + localDof) = components(localDof);
-			}
-		} else {
-			positions(joint.dofOffset) = joint.q[0];
-		}
+		positions(joint.dofOffset) = joint.q[0];
 	}
 	return positions;
 }

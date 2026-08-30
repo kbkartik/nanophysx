@@ -7,33 +7,8 @@
 
 #include "joint_constraint.h"
 
-inline JointVector sphericalDrivePositionError(const Articulation& articulation, int linkId) {
-	const Joint& joint = articulation.links[linkId].joint;
-	Vec3 targetRotationVector = Vec3::Zero();
-	for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-		if (!joint.dofLocked[localDof]) {
-			validateSphericalPosition(joint.targetQ[localDof]);
-			targetRotationVector +=
-				spatialMotionAngular(joint.motionSubspace(localDof)) * joint.targetQ[localDof];
-		}
-	}
-	const Quat targetOrientation = quatFromRotationVector(targetRotationVector);
-	const Vec3 orientationError =
-		rotationVectorFromQuat(joint.qQuat.conjugate() * targetOrientation);
-
-	JointVector error = JointVector::Zero();
-	for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-		error(localDof) =
-			spatialMotionAngular(joint.motionSubspace(localDof)).dot(orientationError);
-	}
-	return error;
-}
-
 inline JointVector jointDrivePositionError(const Articulation& articulation, int linkId) {
 	const Joint& joint = articulation.links[linkId].joint;
-	if (joint.type == JointType::Spherical) {
-		return sphericalDrivePositionError(articulation, linkId);
-	}
 	JointVector error = JointVector::Zero();
 	error(0) = joint.targetQ[0] - joint.q[0];
 	return error;

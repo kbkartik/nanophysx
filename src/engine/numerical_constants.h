@@ -11,5 +11,4 @@ static constexpr float MIN_JOINT_INERTIA = 1.0e-6f;
 static constexpr float MIN_JOINT_CONSTRAINT_RESPONSE = 1.0e-8f;
 static constexpr float MIN_NORMALIZED_VECTOR_SQUARED_NORM = 1.0e-18f;
 static constexpr float MIN_MATRIX_DETERMINANT = 1.0e-12f;
-static constexpr float MIN_ROTATION_VECTOR_ANGLE = 1.0e-8f;
 static constexpr float FRICTION_PATCH_POSITION_EPSILON = 1.0e-5f;

@@ -92,54 +92,17 @@ inline Eigen::VectorXf updateDifferentialIkDriveTargets(Articulation& articulati
 
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		Joint& joint = articulation.links[linkId].joint;
-		if (joint.type == JointType::Revolute) {
-			const int globalDof = joint.dofOffset;
-			if (!controlledDofs[globalDof]) {
-				continue;
-			}
-			float targetPosition =
-				joint.q[0] + jointVelocities(globalDof) * settings.targetIntegrationDt;
-			if (joint.limitsEnabled[0]) {
-				targetPosition =
-					std::clamp(targetPosition, joint.limitLower[0], joint.limitUpper[0]);
-			}
-			joint.targetQ[0] = targetPosition;
-			joint.targetQd[0] = 0.0f;
+		const int globalDof = joint.dofOffset;
+		if (!controlledDofs[globalDof]) {
 			continue;
 		}
-
-		// Collect velocities only for spherical DOFs that affect a requested target.
-		bool controlsJoint = false;
-		JointVector targetVelocity = JointVector::Zero();
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			const int globalDof = joint.dofOffset + localDof;
-			if (controlledDofs[globalDof]) {
-				targetVelocity(localDof) = jointVelocities(globalDof);
-				controlsJoint = true;
-			}
+		float targetPosition =
+			joint.q[0] + jointVelocities(globalDof) * settings.targetIntegrationDt;
+		if (joint.limitsEnabled[0]) {
+			targetPosition = std::clamp(targetPosition, joint.limitLower[0], joint.limitUpper[0]);
 		}
-		if (!controlsJoint) {
-			continue;
-		}
-
-		const Quat targetOrientation = (joint.qQuat
-			* articulation.sphericalQuatFromComponents(
-				linkId, targetVelocity * settings.targetIntegrationDt))
-										   .normalized();
-		JointVector targetPosition =
-			articulation.sphericalRotationVectorComponents(linkId, targetOrientation);
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			if (joint.dofLocked[localDof]) {
-				continue;
-			}
-			if (joint.limitsEnabled[localDof]) {
-				targetPosition(localDof) = std::clamp(targetPosition(localDof),
-					joint.limitLower[localDof],
-					joint.limitUpper[localDof]);
-			}
-			joint.targetQ[localDof] = targetPosition(localDof);
-			joint.targetQd[localDof] = 0.0f;
-		}
+		joint.targetQ[0] = targetPosition;
+		joint.targetQd[0] = 0.0f;
 	}
 
 	return jointVelocities;

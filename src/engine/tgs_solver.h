@@ -600,18 +600,7 @@ inline void advanceTGSTemporalState(
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		const Joint& temporalJoint = state.temporalArticulation.links[linkId].joint;
-		if (joint.type == JointType::Revolute) {
-			state.jointPositionDelta(joint.dofOffset) = temporalJoint.q[0] - joint.q[0];
-			continue;
-		}
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			const Vec3 axisInChild =
-				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
-			// Accumulate relative spatial motion on the frozen joint axis. This equals
-			// generalized motion here and does not wrap at the quaternion log branch.
-			state.jointPositionDelta(joint.dofOffset + localDof) +=
-				state.stepDt * jointAxisRelativeVelocity(articulation, linkId, axisInChild);
-		}
+		state.jointPositionDelta(joint.dofOffset) = temporalJoint.q[0] - joint.q[0];
 	}
 	state.temporalRigidBody.integratePose(
 		state.stepDt, rigidBody.linearVelocity, rigidBody.angularVelocity);
@@ -641,11 +630,7 @@ inline void finishTGSSolve(ContactManifoldCache& manifolds,
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		Joint& joint = articulation.links[linkId].joint;
 		const Joint& temporalJoint = state.temporalArticulation.links[linkId].joint;
-		if (joint.type == JointType::Revolute) {
-			joint.q[0] = temporalJoint.q[0];
-		} else {
-			joint.setOrientation(temporalJoint.qQuat);
-		}
+		joint.q[0] = temporalJoint.q[0];
 	}
 	articulation.updateKinematics();
 	rigidBody.position = state.temporalRigidBody.position;

@@ -41,14 +41,6 @@ inline Vec3 rotate(const Quat& q, const Vec3& v) {
 	return q * v;
 }
 
-inline Quat quatFromRotationVector(const Vec3& rotationVector) {
-	const float angle = rotationVector.norm();
-	if (angle < MIN_ROTATION_VECTOR_ANGLE) {
-		return Quat::Identity();
-	}
-	return Quat(Eigen::AngleAxisf(angle, rotationVector / angle)).normalized();
-}
-
 inline Vec3 rotationVectorFromQuat(const Quat& q) {
 	Quat normalized = q.normalized();
 	if (normalized.w() < 0.0f) {

@@ -22,16 +22,6 @@ struct JointLimitState {
 	std::vector<JointLimitRow> rows;
 };
 
-inline JointVector jointPositionComponents(const Articulation& articulation, int linkId) {
-	const Joint& joint = articulation.links[linkId].joint;
-	JointVector position = JointVector::Zero();
-	if (joint.type == JointType::Spherical) {
-		return articulation.sphericalRotationVectorComponents(linkId, joint.qQuat);
-	}
-	position(0) = joint.q[0];
-	return position;
-}
-
 inline JointLimitState prepareJointLimits(const Articulation& articulation,
 	const ABAScratch& scratch,
 	ImpulseResponseScratch& responseScratch) {
@@ -39,8 +29,6 @@ inline JointLimitState prepareJointLimits(const Articulation& articulation,
 	JointAxisImpulseResponse axisResponse;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
-		joint.validatePositionLimits();
-		const JointVector position = jointPositionComponents(articulation, linkId);
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof] || !joint.limitsEnabled[localDof]
 				|| joint.limitLower[localDof] > joint.limitUpper[localDof]) {
@@ -60,8 +48,8 @@ inline JointLimitState prepareJointLimits(const Articulation& articulation,
 			row.linkId = linkId;
 			row.localDof = localDof;
 			row.axisInChild = axisInChild;
-			row.errorLow = position(localDof) - joint.limitLower[localDof];
-			row.errorHigh = joint.limitUpper[localDof] - position(localDof);
+			row.errorLow = joint.q[localDof] - joint.limitLower[localDof];
+			row.errorHigh = joint.limitUpper[localDof] - joint.q[localDof];
 			row.response = axisResponse.response;
 			row.reciprocalResponse =
 				1.0f / (axisResponse.response + jointConstraintCfm(articulation, linkId));

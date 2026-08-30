@@ -273,7 +273,7 @@ inline bool finiteArticulationState(const Articulation& articulation) {
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
 		if (!link.poseWorld.p.allFinite() || !link.poseWorld.q.coeffs().allFinite()
-			|| !link.twistLocal.allFinite() || !joint.qQuat.coeffs().allFinite()) {
+			|| !link.twistLocal.allFinite()) {
 			return false;
 		}
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
