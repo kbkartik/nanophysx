@@ -12,6 +12,7 @@ inline JointVector sphericalDrivePositionError(const Articulation& articulation,
 	Vec3 targetRotationVector = Vec3::Zero();
 	for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 		if (!joint.dofLocked[localDof]) {
+			validateSphericalPosition(joint.targetQ[localDof]);
 			targetRotationVector +=
 				spatialMotionAngular(joint.motionSubspace(localDof)) * joint.targetQ[localDof];
 		}

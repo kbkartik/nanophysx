@@ -404,11 +404,11 @@ PYBIND11_MODULE(_nanosim, module) {
 		.def_property(
 			"limit_lower",
 			[](const Joint& joint) { return joint.limitLower[0]; },
-			[](Joint& joint, float value) { joint.limitLower[0] = value; })
+			[](Joint& joint, float value) { joint.setLimitLower(0, value); })
 		.def_property(
 			"limit_upper",
 			[](const Joint& joint) { return joint.limitUpper[0]; },
-			[](Joint& joint, float value) { joint.limitUpper[0] = value; })
+			[](Joint& joint, float value) { joint.setLimitUpper(0, value); })
 		.def_property(
 			"kp",
 			[](const Joint& joint) { return joint.kp[0]; },

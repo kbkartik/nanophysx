@@ -599,11 +599,13 @@ inline void advanceTGSTemporalState(
 			state.jointPositionDelta(joint.dofOffset) = temporalJoint.q[0] - joint.q[0];
 			continue;
 		}
-		const Vec3 rotationDelta =
-			rotationVectorFromQuat(joint.qQuat.conjugate() * temporalJoint.qQuat);
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			state.jointPositionDelta(joint.dofOffset + localDof) =
-				spatialMotionAngular(joint.motionSubspace(localDof)).dot(rotationDelta);
+			const Vec3 axisInChild =
+				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
+			// Accumulate relative spatial motion on the frozen joint axis. This equals
+			// generalized motion here and does not wrap at the quaternion log branch.
+			state.jointPositionDelta(joint.dofOffset + localDof) +=
+				state.stepDt * jointAxisRelativeVelocity(articulation, linkId, axisInChild);
 		}
 	}
 	state.temporalRigidBody.integratePose(

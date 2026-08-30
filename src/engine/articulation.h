@@ -4,6 +4,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "rigidbody.h"
@@ -21,6 +22,16 @@ constexpr int MaxJointDofs = 3;
 using JointVector = Eigen::Matrix<float, MaxJointDofs, 1>;
 
 enum class JointType { Revolute, Spherical };
+
+constexpr float SPHERICAL_POSITION_LIMIT = 3.14159265358979323846f;
+
+inline void validateSphericalPosition(float position) {
+	if (!std::isfinite(position) || position < -SPHERICAL_POSITION_LIMIT
+		|| position > SPHERICAL_POSITION_LIMIT) {
+		throw std::invalid_argument(
+			"spherical joint positions, targets, and limits must be within [-pi, pi]");
+	}
+}
 
 inline SpatialVec spatialZeroAccelerationForceAtComFrame(
 	float mass, const Vec3& gravity, const SpatialVec& velocity, const Mat3& inertiaBody) {
@@ -129,6 +140,32 @@ struct Joint {
 		tau[localDof] = dofLocked[localDof] ? 0.0f : value;
 	}
 
+	void setLimitLower(int localDof, float value) {
+		assert(localDof >= 0 && localDof < dofCount());
+		if (type == JointType::Spherical) {
+			validateSphericalPosition(value);
+		}
+		limitLower[localDof] = value;
+	}
+
+	void setLimitUpper(int localDof, float value) {
+		assert(localDof >= 0 && localDof < dofCount());
+		if (type == JointType::Spherical) {
+			validateSphericalPosition(value);
+		}
+		limitUpper[localDof] = value;
+	}
+
+	void validatePositionLimits() const {
+		if (type != JointType::Spherical) {
+			return;
+		}
+		for (int localDof = 0; localDof < dofCount(); ++localDof) {
+			validateSphericalPosition(limitLower[localDof]);
+			validateSphericalPosition(limitUpper[localDof]);
+		}
+	}
+
 	void setDofLocked(int localDof, bool locked) {
 		dofLocked[localDof] = locked;
 		if (locked) {
@@ -225,6 +262,7 @@ struct Articulation {
    public:
 	int addLink(Link link, Joint joint, int parentLink) {
 		const int childLink = linkCount();
+		joint.validatePositionLimits();
 		if (childLink > 0 && parentLink != childLink - 1) {
 			serialChain = false;
 		}
@@ -320,22 +358,6 @@ struct Articulation {
 		}
 	}
 
-	void enforceSphericalLockedAxes(int linkId, Quat& orientation) {
-		Joint& joint = links[linkId].joint;
-		JointVector components = sphericalRotationVectorComponents(linkId, orientation);
-		bool changed = false;
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			if (joint.dofLocked[localDof]) {
-				components(localDof) = 0.0f;
-				joint.qd[localDof] = 0.0f;
-				changed = true;
-			}
-		}
-		if (changed) {
-			orientation = sphericalQuatFromComponents(linkId, components);
-		}
-	}
-
 	void integrateJointPositions(
 		float dt, const Eigen::VectorXf& postPositionPhaseJointVelocities) {
 		for (int linkId = 0; linkId < linkCount(); ++linkId) {
@@ -352,9 +374,7 @@ struct Articulation {
 				joint.dofLocked[1] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset + 1),
 				joint.dofLocked[2] ? 0.0f : postPositionPhaseJointVelocities(joint.dofOffset + 2));
 			const Quat deltaRotation = quatFromRotationVector(angularVelocity * dt);
-			Quat nextOrientation = (joint.qQuat * deltaRotation).normalized();
-			enforceSphericalLockedAxes(linkId, nextOrientation);
-			joint.setOrientation(nextOrientation);
+			joint.setOrientation((joint.qQuat * deltaRotation).normalized());
 		}
 	}
 };
@@ -413,6 +433,7 @@ inline ActiveJointPositionLimits activeJointPositionLimits(const Articulation& a
 	int activeDof = 0;
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
+		joint.validatePositionLimits();
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof]) {
 				continue;
@@ -425,6 +446,23 @@ inline ActiveJointPositionLimits activeJointPositionLimits(const Articulation& a
 	return limits;
 }
 
+inline void validateActiveSphericalPositions(
+	const Articulation& articulation, const Eigen::Ref<const Eigen::VectorXf>& positions) {
+	int activeDof = 0;
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			if (joint.dofLocked[localDof]) {
+				continue;
+			}
+			if (joint.type == JointType::Spherical) {
+				validateSphericalPosition(positions(activeDof));
+			}
+			++activeDof;
+		}
+	}
+}
+
 inline void setActiveJointState(Articulation& articulation,
 	const Eigen::Ref<const Eigen::VectorXf>& positions,
 	const Eigen::Ref<const Eigen::VectorXf>& velocities) {
@@ -432,6 +470,7 @@ inline void setActiveJointState(Articulation& articulation,
 	assert(velocities.size() == activeDofCount(articulation));
 	assert(positions.allFinite());
 	assert(velocities.allFinite());
+	validateActiveSphericalPositions(articulation, positions);
 	int activeDof = 0;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		Joint& joint = articulation.links[linkId].joint;
@@ -461,6 +500,7 @@ inline void setJointPositionTargets(
 	Articulation& articulation, const Eigen::Ref<const Eigen::VectorXf>& positions) {
 	assert(positions.size() == activeDofCount(articulation));
 	assert(positions.allFinite());
+	validateActiveSphericalPositions(articulation, positions);
 	int activeDof = 0;
 	for (Link& link : articulation.links) {
 		Joint& joint = link.joint;

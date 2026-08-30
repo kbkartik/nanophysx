@@ -39,6 +39,7 @@ inline JointLimitState prepareJointLimits(const Articulation& articulation,
 	JointAxisImpulseResponse axisResponse;
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
+		joint.validatePositionLimits();
 		const JointVector position = jointPositionComponents(articulation, linkId);
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
 			if (joint.dofLocked[localDof] || !joint.limitsEnabled[localDof]
