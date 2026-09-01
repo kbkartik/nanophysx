@@ -1,0 +1,91 @@
+<mujoco model="pinch_lift_hand">
+  <compiler angle="radian"/>
+
+  <worldbody>
+    <frame name="hand_base" pos="0 0 0.117">
+      <body name="index_proximal" pos="-0.02 0 -0.04250000141561031">
+        <joint name="index_mcp_abduction" type="hinge" pos="0 0 0.0225" axis="1 0 0"
+               limited="true" range="-0.17453292519943295 0.17453292519943295"
+               armature="1e-5"/>
+        <joint name="index_mcp_flexion" type="hinge" pos="0 0 0.0225" axis="0 -1 0"
+               limited="true" range="-0.17453292519943295 0.20943951023931956"
+               armature="1e-5"/>
+        <geom name="index_proximal_geom" type="capsule"
+              size="0.0045 0.018000001087784767" mass="0.18"
+              contype="0" conaffinity="0"/>
+        <body name="index_middle" pos="0 0 -0.035">
+          <joint name="index_pip_flexion" type="hinge" pos="0 0 0.0125" axis="0 -1 0"
+                 limited="true" range="0 0.24434609527920614" armature="1e-5"/>
+          <geom name="index_middle_geom" type="capsule" size="0.004 0.0085" mass="0.15"
+                contype="0" conaffinity="0"/>
+          <body name="index_distal" pos="0 0 -0.025">
+            <joint name="index_dip_flexion" type="hinge" pos="0 0 0.0125" axis="0 -1 0"
+                   limited="true" range="0 0.2617993877991494" armature="1e-5"/>
+            <geom name="index_distal_geom" type="capsule" size="0.0035 0.009" mass="0.12"
+                  contype="0" conaffinity="0"/>
+          </body>
+        </body>
+      </body>
+
+      <body name="thumb_metacarpal" pos="0.02 0 -0.0225">
+        <joint name="thumb_cmc_opposition" type="hinge" pos="0 0 0.0225" axis="1 0 0"
+               limited="true" range="-0.15707963267948966 0.15707963267948966"
+               armature="1e-5"/>
+        <joint name="thumb_cmc_flexion" type="hinge" pos="0 0 0.0225" axis="0 -1 0"
+               limited="true" range="-0.3141592653589793 0.17453292519943295"
+               armature="1e-5"/>
+        <geom name="thumb_metacarpal_geom" type="capsule" size="0.0055 0.017" mass="0.22"
+              contype="0" conaffinity="0"/>
+        <body name="thumb_proximal" pos="0 0 -0.0425">
+          <joint name="thumb_mcp_flexion" type="hinge" pos="0 0 0.02" axis="0 -1 0"
+                 limited="true" range="-0.17453292519943295 0.05235987755982989"
+                 armature="1e-5"/>
+          <geom name="thumb_proximal_geom" type="capsule" size="0.005 0.015" mass="0.19"
+                contype="0" conaffinity="0"/>
+          <body name="thumb_distal" pos="0 0 -0.035">
+            <joint name="thumb_ip_flexion" type="hinge" pos="0 0 0.015" axis="0 -1 0"
+                   limited="true" range="-0.3490658503988659 0.4363323129985824"
+                   armature="1e-5"/>
+            <geom name="thumb_distal_geom" type="capsule" size="0.0045 0.0105" mass="0.19"
+                  contype="0" conaffinity="0"/>
+          </body>
+        </body>
+      </body>
+    </frame>
+  </worldbody>
+
+  <actuator>
+    <general name="index_mcp_abduction_actuator" joint="index_mcp_abduction"
+             gaintype="fixed" biastype="affine" gainprm="30" biasprm="0 -30 -2.5"
+             ctrllimited="true" ctrlrange="-0.17453292519943295 0.17453292519943295"
+             forcelimited="true" forcerange="-2 2"/>
+    <general name="index_mcp_flexion_actuator" joint="index_mcp_flexion"
+             gaintype="fixed" biastype="affine" gainprm="30" biasprm="0 -30 -2.5"
+             ctrllimited="true" ctrlrange="-0.17453292519943295 0.20943951023931956"
+             forcelimited="true" forcerange="-2 2"/>
+    <general name="index_pip_flexion_actuator" joint="index_pip_flexion"
+             gaintype="fixed" biastype="affine" gainprm="30" biasprm="0 -30 -2.5"
+             ctrllimited="true" ctrlrange="0 0.24434609527920614"
+             forcelimited="true" forcerange="-2 2"/>
+    <general name="index_dip_flexion_actuator" joint="index_dip_flexion"
+             gaintype="fixed" biastype="affine" gainprm="30" biasprm="0 -30 -2.5"
+             ctrllimited="true" ctrlrange="0 0.2617993877991494"
+             forcelimited="true" forcerange="-2 2"/>
+    <general name="thumb_cmc_opposition_actuator" joint="thumb_cmc_opposition"
+             gaintype="fixed" biastype="affine" gainprm="30" biasprm="0 -30 -2.5"
+             ctrllimited="true" ctrlrange="-0.15707963267948966 0.15707963267948966"
+             forcelimited="true" forcerange="-2 2"/>
+    <general name="thumb_cmc_flexion_actuator" joint="thumb_cmc_flexion"
+             gaintype="fixed" biastype="affine" gainprm="30" biasprm="0 -30 -2.5"
+             ctrllimited="true" ctrlrange="-0.3141592653589793 0.17453292519943295"
+             forcelimited="true" forcerange="-2 2"/>
+    <general name="thumb_mcp_flexion_actuator" joint="thumb_mcp_flexion"
+             gaintype="fixed" biastype="affine" gainprm="30" biasprm="0 -30 -2.5"
+             ctrllimited="true" ctrlrange="-0.17453292519943295 0.05235987755982989"
+             forcelimited="true" forcerange="-2 2"/>
+    <general name="thumb_ip_flexion_actuator" joint="thumb_ip_flexion"
+             gaintype="fixed" biastype="affine" gainprm="30" biasprm="0 -30 -2.5"
+             ctrllimited="true" ctrlrange="-0.3490658503988659 0.4363323129985824"
+             forcelimited="true" forcerange="-2 2"/>
+  </actuator>
+</mujoco>

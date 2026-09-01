@@ -11,8 +11,10 @@ import torch
 from matplotlib.animation import FuncAnimation
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from pinch_lift_env import NanoPinchLiftEnv
-from pinch_lift_scene import CUBE_HALF_EXTENTS, HAND_LINK_HALF_EXTENTS, HAND_PHYSICAL_LINK_IDS
+from pinch_lift_scene import SCENE_PATH
 from policy import Agent
+
+from nanosim.mjcf import load_mjcf
 
 ROOT = Path(__file__).resolve().parents[2]
 CM_PER_METER = 100.0
@@ -20,6 +22,15 @@ CAPSULE_RADIAL_SEGMENTS = 16
 CAPSULE_HEMISPHERE_RINGS = 5
 LINK_COLORS = ("#60a5fa", "#3b82f6", "#2563eb", "#fbbf24", "#f59e0b", "#d97706")
 CUBE_COLOR = "#a78bfa"
+
+SCENE_DESCRIPTION = load_mjcf(SCENE_PATH)
+HAND_LINK_HALF_EXTENTS = np.asarray(
+    [
+        (body.geom.size[0], body.geom.size[0], 0.5 * body.geom.capsule_length)
+        for body in SCENE_DESCRIPTION.physical_hand_bodies
+    ]
+)
+CUBE_HALF_EXTENTS = np.asarray(SCENE_DESCRIPTION.cube.geom.size)
 
 
 def rotation_matrix(quaternion_w: np.ndarray) -> np.ndarray:
@@ -258,7 +269,9 @@ def frame(time: float, state: dict[str, Any], info: dict | None = None) -> dict[
 
 
 def capture_state(environment: NanoPinchLiftEnv) -> dict[str, np.ndarray]:
-    link_poses = [environment.hand.link_pose(link_id) for link_id in HAND_PHYSICAL_LINK_IDS]
+    link_poses = [
+        environment.hand.link_pose(link_id) for link_id in environment.scene.hand_physical_link_ids
+    ]
     return {
         "joint_positions": environment.hand.joint_positions,
         "link_positions_w": np.asarray([pose[0] for pose in link_poses], dtype=np.float32),

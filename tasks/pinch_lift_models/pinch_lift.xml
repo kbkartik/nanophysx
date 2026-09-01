@@ -1,0 +1,51 @@
+<mujoco model="pinch_lift">
+  <compiler angle="radian"/>
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+  <default>
+    <pair friction="0.6 0.6 0 0 0" margin="0.00025" gap="0"/>
+  </default>
+
+  <include file="hand.xml"/>
+  <include file="cube.xml"/>
+
+  <worldbody>
+    <geom name="ground_geom" type="plane" size="1 1 0.1"
+          contype="0" conaffinity="0"/>
+  </worldbody>
+
+  <contact>
+    <pair name="ground_index_proximal" geom1="ground_geom" geom2="index_proximal_geom"/>
+    <pair name="ground_index_middle" geom1="ground_geom" geom2="index_middle_geom"/>
+    <pair name="ground_index_distal" geom1="ground_geom" geom2="index_distal_geom"/>
+    <pair name="ground_thumb_metacarpal" geom1="ground_geom" geom2="thumb_metacarpal_geom"/>
+    <pair name="ground_thumb_proximal" geom1="ground_geom" geom2="thumb_proximal_geom"/>
+    <pair name="ground_thumb_distal" geom1="ground_geom" geom2="thumb_distal_geom"/>
+    <pair name="ground_cube" geom1="ground_geom" geom2="cube_geom"/>
+
+    <pair name="index_proximal_cube" geom1="index_proximal_geom" geom2="cube_geom"/>
+    <pair name="index_middle_cube" geom1="index_middle_geom" geom2="cube_geom"/>
+    <pair name="index_distal_cube" geom1="index_distal_geom" geom2="cube_geom"/>
+    <pair name="thumb_metacarpal_cube" geom1="thumb_metacarpal_geom" geom2="cube_geom"/>
+    <pair name="thumb_proximal_cube" geom1="thumb_proximal_geom" geom2="cube_geom"/>
+    <pair name="thumb_distal_cube" geom1="thumb_distal_geom" geom2="cube_geom"/>
+
+    <pair name="index_proximal_thumb_metacarpal"
+          geom1="index_proximal_geom" geom2="thumb_metacarpal_geom"/>
+    <pair name="index_proximal_thumb_proximal"
+          geom1="index_proximal_geom" geom2="thumb_proximal_geom"/>
+    <pair name="index_proximal_thumb_distal"
+          geom1="index_proximal_geom" geom2="thumb_distal_geom"/>
+    <pair name="index_middle_thumb_metacarpal"
+          geom1="index_middle_geom" geom2="thumb_metacarpal_geom"/>
+    <pair name="index_middle_thumb_proximal"
+          geom1="index_middle_geom" geom2="thumb_proximal_geom"/>
+    <pair name="index_middle_thumb_distal"
+          geom1="index_middle_geom" geom2="thumb_distal_geom"/>
+    <pair name="index_distal_thumb_metacarpal"
+          geom1="index_distal_geom" geom2="thumb_metacarpal_geom"/>
+    <pair name="index_distal_thumb_proximal"
+          geom1="index_distal_geom" geom2="thumb_proximal_geom"/>
+    <pair name="index_distal_thumb_distal"
+          geom1="index_distal_geom" geom2="thumb_distal_geom"/>
+  </contact>
+</mujoco>

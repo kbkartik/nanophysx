@@ -1,0 +1,11 @@
+<mujoco model="pinch_lift_cube">
+  <compiler angle="radian"/>
+
+  <worldbody>
+    <body name="cube" pos="0 0 0.0125">
+      <freejoint name="cube_free"/>
+      <geom name="cube_geom" type="box" size="0.0125 0.0125 0.0125" mass="0.05"
+            contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+</mujoco>

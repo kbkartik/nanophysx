@@ -91,7 +91,7 @@ def train(args: SimpleNamespace, environment_config: dict) -> Path:
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     print(f"device={device} ppo_updates={args.ppo_updates} total_timesteps={total_timesteps}")
 
-    run_path = ROOT / "runs" / f"pinch_lift__{args.seed}__{int(time.time())}"
+    run_path = ROOT / "runs" / f"nanophysx_pinch_lift__{args.seed}__{int(time.time())}"
     run_path.mkdir(parents=True, exist_ok=False)
     writer = SummaryWriter(run_path)
     environments = ParallelEnv(environment_config, args.num_envs, args.num_workers)

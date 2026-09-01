@@ -7,24 +7,27 @@ body, and one ground plane.
 
 The pinch-and-lift task is a downstream example, not part of the physics engine:
 
-- `src/engine/` contains the generic physics implementation.
-- `src/engine/numerical_constants.h` contains only fixed numerical tolerances and iteration limits
+- `src/nanophysx/` contains the generic physics implementation.
+- `src/nanophysx/numerical_constants.h` contains only fixed numerical tolerances and iteration limits
   used by the algorithms.
-- `src/engine/simulation_settings.h` and `src/engine/contact_material.h` define caller-configurable
+- `src/nanophysx/simulation_settings.h` and `src/nanophysx/contact_material.h` define caller-configurable
   physics data.
-- `src/engine/simulation.h` owns the fixed-scope runtime and delegates to the existing physics
+- `src/nanophysx/simulation.h` owns the fixed-scope runtime and delegates to the existing physics
   routines.
 - `src/controllers/` contains reusable controllers that are outside the core physics target.
 - `src/nanosim` is the public Python API source package.
+- `src/nanosim/mjcf.py` translates the fixed pinch-and-lift MJCF subset into nanophysx.
 - `src/bindings/nanosim_bindings.cpp` implements its private native `_nanosim` module.
-- `tasks/pinch_lift/pinch_lift_scene.py` defines the hand, cube, ground, and task metadata in Python.
-- `tasks/pinch_lift/pinch_lift_env.py` owns actions, observations, rewards, resets, and termination.
-- `tasks/pinch_lift/train.py` and `tasks/pinch_lift/visualize.py` train and replay the policy.
+- `tasks/pinch_lift_models/` contains the shared hand, cube, ground, actuator, and collision model.
+- `tasks/nanophysx_pinch_lift/pinch_lift_scene.py` wraps that model for nanophysx.
+- `tasks/nanophysx_pinch_lift/pinch_lift_env.py` owns actions, observations, rewards, resets, and termination.
+- `tasks/nanophysx_pinch_lift/train.py` and `tasks/nanophysx_pinch_lift/visualize.py` train and replay the policy.
 
 The dependency direction is:
 
 ```text
-training -> RL environment -> Python scene -> nanosim -> _nanosim -> C++ physics
+training -> RL environment -> backend scene wrapper -> shared MJCF
+                                             `-> nanosim/_nanosim -> nanophysx
 ```
 
 The root build and `nanosim` wheel have no dependency on the pinch-and-lift task or RL code.
@@ -97,11 +100,10 @@ simulation = ns.Simulation(articulation, body, settings)
 simulation.step()
 ```
 
-`tasks/pinch_lift/pinch_lift_scene.py` is the complete example of constructing the controlled
-hand-and-cube scene through this API. It explicitly assigns gravity, damping, stabilization,
-manifold, material, shape-offset, impulse-limit, and articulation-CFM values before the C++ objects
-are copied into a `Simulation`. The scene therefore does not depend on hidden task tuning in the
-engine.
+`tasks/pinch_lift_models/pinch_lift.xml` composes the shared mechanical scene. The scene
+wrapper loads it through the deliberately task-scoped translator in `src/nanosim/mjcf.py`, then adds
+solver and contact settings before constructing the native backend objects. The
+physics engine remains independent of XML parsing and hidden task tuning.
 
 ## Install and verify the engine
 
@@ -119,23 +121,23 @@ also builds without referring to `tasks`.
 Verify the source-tree example with:
 
 ```sh
-uv run --frozen python tasks/pinch_lift/test.py
+uv run --frozen python tasks/nanophysx_pinch_lift/test.py
 ```
 
-The existing evaluation constructs the hand and cube through `nanosim` and runs the parallel,
+The existing evaluation loads the hand and cube from the shared MJCF model and runs the parallel,
 cube-push, and pinch-and-lift checks with both PGS and TGS.
 
 ## Train and visualize
 
 ```sh
-uv run --frozen python tasks/pinch_lift/train.py
-uv run --frozen python tasks/pinch_lift/visualize.py
+uv run --frozen python tasks/nanophysx_pinch_lift/train.py
+uv run --frozen python tasks/nanophysx_pinch_lift/visualize.py
 ```
 
-Set `training.ppo_updates` in `tasks/pinch_lift/rl_config.yaml` to choose the number of PPO
+Set `training.ppo_updates` in `tasks/nanophysx_pinch_lift/rl_config.yaml` to choose the number of PPO
 updates. The trainer derives the total transition count as
 `ppo_updates * num_envs * rollout_steps`.
 
-These commands use the single locked development dependency group. Python scene, environment, and
-configuration changes do not require rebuilding the extension. Changes to C++ physics or bindings
-do.
+These commands use the single locked development dependency group. MJCF, Python scene,
+environment, and configuration changes do not require rebuilding the extension. Changes to C++
+physics or bindings do.

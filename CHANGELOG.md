@@ -4,8 +4,8 @@
 
 - Separated the fixed-scope physics engine and public `nanosim` package from the downstream
   pinch-and-lift task.
-- Organized physics headers under `src/engine/`, controllers under `src/controllers/`, the Python
-  package under `src/nanosim/`, and the task under `tasks/pinch_lift/`.
+- Organized physics headers under `src/nanophysx/`, controllers under `src/controllers/`, the Python
+  package under `src/nanosim/`, and the task under `tasks/nanophysx_pinch_lift/`.
 
 ## 2026-08-23 - Core physics engine
 
