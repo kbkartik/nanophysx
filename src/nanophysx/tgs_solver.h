@@ -567,6 +567,7 @@ inline void solveTGSIteration(ContactManifoldCache& manifolds,
 		state.stepDt,
 		velocityIteration,
 		state.biasCoefficient);
+	articulation.updateVelocities();
 	solveTGSContactGroup(manifolds,
 		contacts,
 		state,

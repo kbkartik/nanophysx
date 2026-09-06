@@ -180,6 +180,7 @@ inline void solvePGSIteration(ContactManifoldCache& manifolds,
 	solveJointFrictionIteration(articulation, state.jointFriction);
 	solveJointLimitIteration(
 		articulation, state.jointLimits, dt, velocityIteration, settings.jointLimitErp);
+	articulation.updateVelocities();
 	solveContactGroup(manifolds, contacts, state.frictionRows, ContactSolveGroup::Dynamic, scratch);
 	solveContactGroup(manifolds, contacts, state.frictionRows, ContactSolveGroup::Static, scratch);
 	solveJointVelocityLimitIteration(articulation, state.jointVelocityLimits);

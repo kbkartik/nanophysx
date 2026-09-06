@@ -13,16 +13,8 @@ inline float jointConstraintCfm(const Articulation& articulation, int linkId) {
 
 inline float jointAxisRelativeVelocity(
 	const Articulation& articulation, int linkId, const Vec3& axisInChild) {
-	const Link& child = articulation.links[linkId];
-	const Joint& joint = child.joint;
-	SpatialVec parentTwistInChild = SpatialVec::Zero();
-	if (joint.parentLink >= 0) {
-		const SpatialMat parentToChildMotion = getSpatialTransformationMat(
-			joint.rotationParentToChild, joint.parentComToChildComInChild);
-		parentTwistInChild = parentToChildMotion * articulation.links[joint.parentLink].twistLocal;
-	}
-	return axisInChild.dot(
-		spatialMotionAngular(child.twistLocal) - spatialMotionAngular(parentTwistInChild));
+	const Joint& joint = articulation.links[linkId].joint;
+	return axisInChild.dot(joint.axis * joint.qd[0]);
 }
 
 inline float computeJointAxisImpulseResponse(const Articulation& articulation,
@@ -73,6 +65,7 @@ inline float computeJointAxisImpulseResponse(const Articulation& articulation,
 	return response;
 }
 
+// Link velocities are refreshed before contact solving consumes them.
 inline void applyJointConstraintImpulse(Articulation& articulation,
 	const Eigen::VectorXf& jointDeltaVelocityPerImpulse,
 	float deltaImpulse) {
@@ -87,5 +80,4 @@ inline void applyJointConstraintImpulse(Articulation& articulation,
 				joint.qd[localDof] + jointDeltaVelocityPerImpulse(globalDof) * deltaImpulse);
 		}
 	}
-	articulation.updateVelocities();
 }
