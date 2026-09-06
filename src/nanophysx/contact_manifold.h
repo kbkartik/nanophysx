@@ -280,11 +280,13 @@ inline ContactPoint makeContactPointFromCached(const ContactManifold& manifold,
 
 struct ContactManifoldCache {
 	std::vector<ContactManifold> manifolds;
+	std::vector<ContactPoint> reducedContacts;
 	ContactManifoldSettings settings;
 	int frameIndex = 0;
 
 	void clear() {
 		manifolds.clear();
+		reducedContacts.clear();
 		frameIndex = 0;
 	}
 
@@ -785,8 +787,8 @@ struct ContactManifoldCache {
 	}
 
 	// Reduce each ordered body pair independently.
-	void reduceContactRows(std::vector<ContactPoint>& contacts) const {
-		std::vector<ContactPoint> reducedContacts;
+	void reduceContactRows(std::vector<ContactPoint>& contacts) {
+		reducedContacts.clear();
 		reducedContacts.reserve(contacts.size());
 		std::vector<bool> grouped(contacts.size(), false);
 
@@ -896,13 +898,13 @@ struct ContactManifoldCache {
 	// row uses the anchor's cached tangent impulse for warm starting and a share
 	// of the patch's accumulated normal impulse as its friction limit. Its tangent
 	// bias pulls the two persistent anchor points back together.
-	std::vector<FrictionAnchorSolverRow> createFrictionAnchorSolverRows(
-		const std::vector<ContactPoint>& contacts,
+	void createFrictionAnchorSolverRows(const std::vector<ContactPoint>& contacts,
 		float dt,
 		float restitutionVelocityThreshold,
 		float maximumDepenetrationVelocity,
-		ArticulationScratch& scratch) const {
-		std::vector<FrictionAnchorSolverRow> frictionAnchorRows;
+		ArticulationScratch& scratch,
+		std::vector<FrictionAnchorSolverRow>& frictionAnchorRows) const {
+		frictionAnchorRows.clear();
 
 		for (int manifoldIndex = 0; manifoldIndex < static_cast<int>(manifolds.size());
 			++manifoldIndex) {
@@ -960,8 +962,6 @@ struct ContactManifoldCache {
 				}
 			}
 		}
-
-		return frictionAnchorRows;
 	}
 
 	// Apply warm-started patch friction before solver iterations begin.

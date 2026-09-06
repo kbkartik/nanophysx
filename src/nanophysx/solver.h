@@ -26,9 +26,6 @@ struct PGSSolveState {
 	JointLimitState jointLimits;
 	JointVelocityLimitState jointVelocityLimits;
 	Eigen::VectorXf velocityBeforeConstraints;
-};
-
-struct PGSSolveResult {
 	Eigen::VectorXf postPositionPhaseJointVelocities;
 	Vec3 postPositionPhaseLinearVelocity = Vec3::Zero();   // Free-body velocity in W.
 	Vec3 postPositionPhaseAngularVelocity = Vec3::Zero();  // Free-body velocity in W.
@@ -36,6 +33,8 @@ struct PGSSolveResult {
 
 // Reusable per environment buffers owned by one simulation.
 struct SimulationScratch {
+	PGSSolveState pgs;
+	TGSSolveState tgs;
 	Eigen::VectorXf appliedForces;
 	Eigen::VectorXf accelerations;
 	ArticulationScratch articulation;
@@ -64,11 +63,12 @@ inline ContactSolveGroup contactSolveGroup(const ContactPoint& contact) {
 		: ContactSolveGroup::Dynamic;
 }
 
-inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldCache& manifolds,
+inline void prepareContactSolve(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	float dt,
 	const PGSSolverSettings& settings,
-	ArticulationScratch& scratch) {
+	ArticulationScratch& scratch,
+	std::vector<FrictionAnchorSolverRow>& frictionRows) {
 	manifolds.updateContacts(contacts);
 	prepareContactPoints(contacts,
 		dt,
@@ -79,14 +79,13 @@ inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldC
 		settings.maximumDepenetrationVelocity);
 	manifolds.applyNormalWarmStart(contacts, scratch);
 
-	std::vector<FrictionAnchorSolverRow> frictionRows =
-		manifolds.createFrictionAnchorSolverRows(contacts,
-			dt,
-			settings.restitutionVelocityThreshold,
-			settings.maximumDepenetrationVelocity,
-			scratch);
+	manifolds.createFrictionAnchorSolverRows(contacts,
+		dt,
+		settings.restitutionVelocityThreshold,
+		settings.maximumDepenetrationVelocity,
+		scratch,
+		frictionRows);
 	manifolds.applyFrictionAnchorWarmStart(frictionRows, scratch);
-	return frictionRows;
 }
 
 inline void solveFrictionAnchorRow(FrictionAnchorSolverRow& row, ArticulationScratch& scratch) {
@@ -142,13 +141,14 @@ inline void solveContactGroup(ContactManifoldCache& manifolds,
 	}
 }
 
-inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
+inline void preparePGSSolve(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	Articulation& articulation,
 	float dt,
 	const PGSSolverSettings& settings,
-	ArticulationScratch& scratch) {
-	PGSSolveState state;
+	ArticulationScratch& scratch,
+	PGSSolveState& state) {
+	state.postPositionPhaseJointVelocities.resize(articulation.dofCount());
 	state.velocityBeforeConstraints = Eigen::VectorXf::Zero(articulation.dofCount());
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
@@ -158,15 +158,13 @@ inline PGSSolveState preparePGSSolve(ContactManifoldCache& manifolds,
 	}
 
 	updateArticulationLinkCfm(articulation, scratch.aba, scratch.impulseResponse);
-	state.jointDrives =
-		prepareImplicitDrive(articulation, dt, scratch.aba, scratch.impulseResponse);
-	state.jointFriction =
-		prepareJointFriction(articulation, dt, scratch.aba, scratch.impulseResponse);
-	state.jointLimits = prepareJointLimits(articulation, scratch.aba, scratch.impulseResponse);
-	state.jointVelocityLimits =
-		prepareJointVelocityLimits(articulation, scratch.aba, scratch.impulseResponse);
-	state.frictionRows = prepareContactSolve(manifolds, contacts, dt, settings, scratch);
-	return state;
+	prepareImplicitDrive(articulation, dt, scratch.aba, scratch.impulseResponse, state.jointDrives);
+	prepareJointFriction(
+		articulation, dt, scratch.aba, scratch.impulseResponse, state.jointFriction);
+	prepareJointLimits(articulation, scratch.aba, scratch.impulseResponse, state.jointLimits);
+	prepareJointVelocityLimits(
+		articulation, scratch.aba, scratch.impulseResponse, state.jointVelocityLimits);
+	prepareContactSolve(manifolds, contacts, dt, settings, scratch, state.frictionRows);
 }
 
 inline void solvePGSIteration(ContactManifoldCache& manifolds,
@@ -222,34 +220,35 @@ inline void finishPGSSolve(ContactManifoldCache& manifolds,
 }
 
 // Solve prepared contacts and articulation-internal rows without advancing poses.
-inline PGSSolveResult solvePGSConstraints(ContactManifoldCache& manifolds,
+inline void solvePGSConstraints(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	Articulation& articulation,
 	float dt,
 	ArticulationScratch& scratch,
+	PGSSolveState& state,
 	const PGSSolverSettings& settings = {},
 	const RigidBody* rigidBody = nullptr) {
 	assert(settings.positionIterations >= 1);
 	assert(settings.velocityIterations >= 1);
-	PGSSolveState state = preparePGSSolve(manifolds, contacts, articulation, dt, settings, scratch);
-	PGSSolveResult result;
+	preparePGSSolve(manifolds, contacts, articulation, dt, settings, scratch, state);
 
 	for (int iteration = 0; iteration < settings.positionIterations; ++iteration) {
 		solvePGSIteration(manifolds, contacts, articulation, state, dt, false, settings, scratch);
 	}
 
 	// Position iterations produce the velocities used to advance poses.
-	result.postPositionPhaseJointVelocities = Eigen::VectorXf::Zero(articulation.dofCount());
+	state.postPositionPhaseJointVelocities.setZero();
 	for (const Link& link : articulation.links) {
 		const Joint& joint = link.joint;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			result.postPositionPhaseJointVelocities(joint.dofOffset + localDof) =
-				joint.qd[localDof];
+			state.postPositionPhaseJointVelocities(joint.dofOffset + localDof) = joint.qd[localDof];
 		}
 	}
+	state.postPositionPhaseLinearVelocity.setZero();
+	state.postPositionPhaseAngularVelocity.setZero();
 	if (rigidBody != nullptr) {
-		result.postPositionPhaseLinearVelocity = rigidBody->linearVelocity;
-		result.postPositionPhaseAngularVelocity = rigidBody->angularVelocity;
+		state.postPositionPhaseLinearVelocity = rigidBody->linearVelocity;
+		state.postPositionPhaseAngularVelocity = rigidBody->angularVelocity;
 	}
 
 	beginVelocityPhase(contacts, state);
@@ -258,7 +257,6 @@ inline PGSSolveResult solvePGSConstraints(ContactManifoldCache& manifolds,
 	}
 
 	finishPGSSolve(manifolds, contacts, articulation, state, dt);
-	return result;
 }
 
 inline bool finiteArticulationState(const Articulation& articulation) {
@@ -365,19 +363,20 @@ inline StepStatus stepPGS(ContactManifoldCache& manifolds,
 		settings.groundOffset,
 		settings.groundMaterial,
 		scratch.contactCandidates);
-	const PGSSolveResult solveResult = solvePGSConstraints(manifolds,
+	solvePGSConstraints(manifolds,
 		scratch.contacts,
 		articulation,
 		dt,
 		scratch.articulation,
+		scratch.pgs,
 		settings.pgs,
 		&rigidBody);
 
 	// Integrate positions with position phase velocities, not velocity phase velocities.
-	articulation.integrateJointPositions(dt, solveResult.postPositionPhaseJointVelocities);
+	articulation.integrateJointPositions(dt, scratch.pgs.postPositionPhaseJointVelocities);
 	rigidBody.integratePose(dt,
-		solveResult.postPositionPhaseLinearVelocity,
-		solveResult.postPositionPhaseAngularVelocity);
+		scratch.pgs.postPositionPhaseLinearVelocity,
+		scratch.pgs.postPositionPhaseAngularVelocity);
 	articulation.updateKinematics();
 
 	rigidBody.clearAccumulators();
@@ -451,6 +450,7 @@ inline StepStatus stepTGS(ContactManifoldCache& manifolds,
 		rigidBody,
 		dt,
 		scratch.articulation,
+		scratch.tgs,
 		settings.tgs);
 
 	rigidBody.clearAccumulators();

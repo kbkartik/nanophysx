@@ -20,6 +20,7 @@ struct JointFrictionRow {
 
 struct JointFrictionState {
 	std::vector<JointFrictionRow> rows;
+	int rowCount = 0;
 };
 
 inline float computeJointFrictionImpulse(float candidateImpulse,
@@ -35,16 +36,18 @@ inline float computeJointFrictionImpulse(float candidateImpulse,
 	return std::clamp(candidateImpulse, -slidingImpulse, slidingImpulse);
 }
 
-inline JointFrictionState prepareJointFriction(const Articulation& articulation,
+inline void prepareJointFriction(const Articulation& articulation,
 	float dt,
 	const ABAScratch& scratch,
-	ImpulseResponseScratch& responseScratch) {
-	JointFrictionState state;
+	ImpulseResponseScratch& responseScratch,
+	JointFrictionState& state) {
+	state.rowCount = 0;
 	if (dt <= 0.0f) {
-		return state;
+		return;
 	}
 
-	JointAxisImpulseResponse axisResponse;
+	// Keep row objects alive so their response vectors retain storage.
+	state.rows.resize(articulation.dofCount());
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
@@ -60,30 +63,32 @@ inline JointFrictionState prepareJointFriction(const Articulation& articulation,
 
 			const Vec3 axisInChild =
 				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
-			computeJointAxisImpulseResponse(
-				articulation, linkId, localDof, scratch, responseScratch, axisResponse);
-			if (axisInChild.squaredNorm() == 0.0f
-				|| axisResponse.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
+			JointFrictionRow& row = state.rows[state.rowCount];
+			const float response = computeJointAxisImpulseResponse(articulation,
+				linkId,
+				localDof,
+				scratch,
+				responseScratch,
+				row.jointDeltaVelocityPerImpulse);
+			if (axisInChild.squaredNorm() == 0.0f || response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;
 			}
 
-			JointFrictionRow row;
+			row.accumulatedImpulse = 0.0f;
 			row.linkId = linkId;
 			row.axisInChild = axisInChild;
 			row.staticFrictionImpulse = staticEffort * dt;
 			row.dynamicFrictionImpulse = dynamicEffort * dt;
 			row.viscousFrictionImpulseCoefficient = viscousCoefficient * dt;
-			row.reciprocalResponse =
-				1.0f / (axisResponse.response + jointConstraintCfm(articulation, linkId));
-			row.jointDeltaVelocityPerImpulse = axisResponse.jointDeltaVelocityPerImpulse;
-			state.rows.push_back(row);
+			row.reciprocalResponse = 1.0f / (response + jointConstraintCfm(articulation, linkId));
+			++state.rowCount;
 		}
 	}
-	return state;
 }
 
 inline void solveJointFrictionIteration(Articulation& articulation, JointFrictionState& state) {
-	for (JointFrictionRow& row : state.rows) {
+	for (int rowIndex = 0; rowIndex < state.rowCount; ++rowIndex) {
+		JointFrictionRow& row = state.rows[rowIndex];
 		const float velocity = jointAxisRelativeVelocity(articulation, row.linkId, row.axisInChild);
 		const float candidateImpulse = row.accumulatedImpulse - velocity * row.reciprocalResponse;
 		const float impulse = computeJointFrictionImpulse(candidateImpulse,

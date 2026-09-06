@@ -41,6 +41,7 @@ struct TGSDriveRow {
 
 struct TGSDriveState {
 	std::vector<TGSDriveRow> rows;
+	int rowCount = 0;
 };
 
 struct TGSContactTemporalRow {
@@ -87,16 +88,6 @@ inline TGSContactSolveGroup tgsContactSolveGroup(const ContactPoint& contact) {
 			|| contact.bodyB.type == ContactBodyType::Static
 		? TGSContactSolveGroup::Static
 		: TGSContactSolveGroup::Dynamic;
-}
-inline Eigen::VectorXf tgsJointVelocities(const Articulation& articulation) {
-	Eigen::VectorXf velocities = Eigen::VectorXf::Zero(articulation.dofCount());
-	for (const Link& link : articulation.links) {
-		const Joint& joint = link.joint;
-		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
-			velocities(joint.dofOffset + localDof) = joint.qd[localDof];
-		}
-	}
-	return velocities;
 }
 
 inline Vec3 tgsBodyWorldPoint(const ContactBody& body,
@@ -146,17 +137,19 @@ inline TGSDriveCoefficients computeTGSDriveCoefficients(float stiffness,
 	return coefficients;
 }
 
-inline TGSDriveState prepareTGSDrives(Articulation& articulation,
+inline void prepareTGSDrives(Articulation& articulation,
 	float stepDt,
 	float totalDt,
 	const ABAScratch& scratch,
-	ImpulseResponseScratch& responseScratch) {
-	TGSDriveState state;
+	ImpulseResponseScratch& responseScratch,
+	TGSDriveState& state) {
+	state.rowCount = 0;
 	if (stepDt <= 0.0f || totalDt <= 0.0f) {
-		return state;
+		return;
 	}
 
-	JointAxisImpulseResponse response;
+	// Keep row objects alive so their response vectors retain storage.
+	state.rows.resize(articulation.dofCount());
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		const JointVector positionError = jointDrivePositionError(articulation, linkId);
@@ -166,14 +159,18 @@ inline TGSDriveState prepareTGSDrives(Articulation& articulation,
 			}
 			const Vec3 axisInChild =
 				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
-			computeJointAxisImpulseResponse(
-				articulation, linkId, localDof, scratch, responseScratch, response);
-			if (axisInChild.squaredNorm() == 0.0f
-				|| response.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
+			TGSDriveRow& row = state.rows[state.rowCount];
+			const float response = computeJointAxisImpulseResponse(articulation,
+				linkId,
+				localDof,
+				scratch,
+				responseScratch,
+				row.jointDeltaVelocityPerImpulse);
+			if (axisInChild.squaredNorm() == 0.0f || response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;
 			}
 
-			TGSDriveRow row;
+			row.accumulatedImpulse = 0.0f;
 			row.linkId = linkId;
 			row.localDof = localDof;
 			row.axisInChild = axisInChild;
@@ -184,21 +181,20 @@ inline TGSDriveState prepareTGSDrives(Articulation& articulation,
 				joint.kd[localDof],
 				stepDt,
 				totalDt,
-				response.response,
+				response,
 				positionError(localDof),
 				joint.targetQd[localDof]);
-			row.jointDeltaVelocityPerImpulse = response.jointDeltaVelocityPerImpulse;
-			state.rows.push_back(row);
+			++state.rowCount;
 		}
 	}
-	return state;
 }
 
 inline void solveTGSDriveIteration(Articulation& articulation,
 	TGSDriveState& state,
 	const Eigen::VectorXf& jointPositionDelta,
 	float elapsedTime) {
-	for (TGSDriveRow& row : state.rows) {
+	for (int rowIndex = 0; rowIndex < state.rowCount; ++rowIndex) {
+		TGSDriveRow& row = state.rows[rowIndex];
 		const float velocity = jointAxisRelativeVelocity(articulation, row.linkId, row.axisInChild);
 		const float positionDelta =
 			jointPositionDelta(articulation.links[row.linkId].joint.dofOffset + row.localDof);
@@ -286,7 +282,8 @@ inline void solveTGSJointLimitIteration(Articulation& articulation,
 	float stepDt,
 	bool velocityIteration,
 	float erp) {
-	for (JointLimitRow& row : state.rows) {
+	for (int rowIndex = 0; rowIndex < state.rowCount; ++rowIndex) {
+		JointLimitRow& row = state.rows[rowIndex];
 		const Joint& joint = articulation.links[row.linkId].joint;
 		solveTGSJointLimitRow(articulation,
 			row,
@@ -489,14 +486,15 @@ inline void solveTGSContactGroup(ContactManifoldCache& manifolds,
 	}
 }
 
-inline TGSSolveState prepareTGSSolve(ContactManifoldCache& manifolds,
+inline void prepareTGSSolve(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	Articulation& articulation,
 	RigidBody& rigidBody,
 	float totalDt,
 	const TGSSolverSettings& settings,
-	ArticulationScratch& scratch) {
-	TGSSolveState state;
+	ArticulationScratch& scratch,
+	TGSSolveState& state) {
+	state.elapsedTime = 0.0f;
 	state.stepDt = totalDt / static_cast<float>(settings.positionIterations);
 	state.biasCoefficient =
 		2.0f * std::sqrt(1.0f / static_cast<float>(settings.positionIterations));
@@ -504,29 +502,42 @@ inline TGSSolveState prepareTGSSolve(ContactManifoldCache& manifolds,
 	state.temporalArticulation = articulation;
 	state.temporalRigidBody = rigidBody;
 	state.jointPositionDelta = Eigen::VectorXf::Zero(articulation.dofCount());
-	state.velocityBeforeConstraints = tgsJointVelocities(articulation);
+	state.velocityBeforeConstraints.resize(articulation.dofCount());
+	for (const Link& link : articulation.links) {
+		const Joint& joint = link.joint;
+		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
+			state.velocityBeforeConstraints(joint.dofOffset + localDof) = joint.qd[localDof];
+		}
+	}
 
 	updateArticulationLinkCfm(articulation, scratch.aba, scratch.impulseResponse);
-	state.jointDrives =
-		prepareTGSDrives(articulation, state.stepDt, totalDt, scratch.aba, scratch.impulseResponse);
-	state.jointFriction =
-		prepareJointFriction(articulation, totalDt, scratch.aba, scratch.impulseResponse);
-	state.jointLimits = prepareJointLimits(articulation, scratch.aba, scratch.impulseResponse);
-	state.jointVelocityLimits =
-		prepareJointVelocityLimits(articulation, scratch.aba, scratch.impulseResponse);
+	prepareTGSDrives(articulation,
+		state.stepDt,
+		totalDt,
+		scratch.aba,
+		scratch.impulseResponse,
+		state.jointDrives);
+	prepareJointFriction(
+		articulation, totalDt, scratch.aba, scratch.impulseResponse, state.jointFriction);
+	prepareJointLimits(articulation, scratch.aba, scratch.impulseResponse, state.jointLimits);
+	prepareJointVelocityLimits(
+		articulation, scratch.aba, scratch.impulseResponse, state.jointVelocityLimits);
 
 	manifolds.updateContacts(contacts);
+	state.contactRows.clear();
 	state.contactRows.reserve(contacts.size());
 	for (ContactPoint& contact : contacts) {
 		state.contactRows.push_back(prepareTGSContactPoint(
 			contact, state.stepDt, totalDt, state.contactScale, settings, scratch));
 	}
 	manifolds.applyNormalWarmStart(contacts, scratch);
-	state.frictionRows = manifolds.createFrictionAnchorSolverRows(contacts,
+	manifolds.createFrictionAnchorSolverRows(contacts,
 		state.stepDt,
 		settings.restitutionVelocityThreshold,
 		settings.maximumDepenetrationVelocity,
-		scratch);
+		scratch,
+		state.frictionRows);
+	state.frictionTemporalRows.clear();
 	state.frictionTemporalRows.reserve(state.frictionRows.size());
 	for (const FrictionAnchorSolverRow& row : state.frictionRows) {
 		TGSFrictionTemporalRow temporalRow;
@@ -535,7 +546,6 @@ inline TGSSolveState prepareTGSSolve(ContactManifoldCache& manifolds,
 		state.frictionTemporalRows.push_back(temporalRow);
 	}
 	manifolds.applyFrictionAnchorWarmStart(state.frictionRows, scratch);
-	return state;
 }
 
 inline void solveTGSIteration(ContactManifoldCache& manifolds,
@@ -580,8 +590,13 @@ inline void solveTGSIteration(ContactManifoldCache& manifolds,
 
 inline void advanceTGSTemporalState(
 	TGSSolveState& state, const Articulation& articulation, const RigidBody& rigidBody) {
-	const Eigen::VectorXf velocities = tgsJointVelocities(articulation);
-	state.temporalArticulation.integrateJointPositions(state.stepDt, velocities);
+	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
+		const Joint& joint = articulation.links[linkId].joint;
+		Joint& temporalJoint = state.temporalArticulation.links[linkId].joint;
+		if (!joint.dofLocked[0]) {
+			temporalJoint.q[0] += joint.qd[0] * state.stepDt;
+		}
+	}
 	state.temporalArticulation.updateKinematics();
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
@@ -630,11 +645,12 @@ inline void solveTGSConstraints(ContactManifoldCache& manifolds,
 	RigidBody& rigidBody,
 	float totalDt,
 	ArticulationScratch& scratch,
+	TGSSolveState& state,
 	const TGSSolverSettings& settings = {}) {
 	assert(settings.positionIterations >= 1);
 	assert(settings.velocityIterations >= 1);
-	TGSSolveState state =
-		prepareTGSSolve(manifolds, contacts, articulation, rigidBody, totalDt, settings, scratch);
+	prepareTGSSolve(
+		manifolds, contacts, articulation, rigidBody, totalDt, settings, scratch, state);
 	for (int iteration = 0; iteration < settings.positionIterations; ++iteration) {
 		solveTGSIteration(
 			manifolds, contacts, articulation, rigidBody, state, false, settings, scratch);

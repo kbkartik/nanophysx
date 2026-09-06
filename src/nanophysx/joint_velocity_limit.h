@@ -17,6 +17,7 @@ struct JointVelocityLimitRow {
 
 struct JointVelocityLimitState {
 	std::vector<JointVelocityLimitRow> rows;
+	int rowCount = 0;
 };
 
 // Match PhysX articulation setup: if any active DOF starts above its velocity
@@ -48,11 +49,13 @@ inline float preScaleJointVelocitiesToLimits(Articulation& articulation) {
 	return ratio;
 }
 
-inline JointVelocityLimitState prepareJointVelocityLimits(const Articulation& articulation,
+inline void prepareJointVelocityLimits(const Articulation& articulation,
 	const ABAScratch& scratch,
-	ImpulseResponseScratch& responseScratch) {
-	JointVelocityLimitState state;
-	JointAxisImpulseResponse axisResponse;
+	ImpulseResponseScratch& responseScratch,
+	JointVelocityLimitState& state) {
+	state.rowCount = 0;
+	// Keep row objects alive so their response vectors retain storage.
+	state.rows.resize(articulation.dofCount());
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		for (int localDof = 0; localDof < joint.dofCount(); ++localDof) {
@@ -65,29 +68,30 @@ inline JointVelocityLimitState prepareJointVelocityLimits(const Articulation& ar
 
 			const Vec3 axisInChild =
 				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
-			computeJointAxisImpulseResponse(
-				articulation, linkId, localDof, scratch, responseScratch, axisResponse);
-			if (axisInChild.squaredNorm() == 0.0f
-				|| axisResponse.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
+			JointVelocityLimitRow& row = state.rows[state.rowCount];
+			const float response = computeJointAxisImpulseResponse(articulation,
+				linkId,
+				localDof,
+				scratch,
+				responseScratch,
+				row.jointDeltaVelocityPerImpulse);
+			if (axisInChild.squaredNorm() == 0.0f || response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;
 			}
 
-			JointVelocityLimitRow row;
 			row.linkId = linkId;
 			row.axisInChild = axisInChild;
 			row.maximumVelocity = maximumVelocity;
-			row.reciprocalResponse =
-				1.0f / (axisResponse.response + jointConstraintCfm(articulation, linkId));
-			row.jointDeltaVelocityPerImpulse = axisResponse.jointDeltaVelocityPerImpulse;
-			state.rows.push_back(row);
+			row.reciprocalResponse = 1.0f / (response + jointConstraintCfm(articulation, linkId));
+			++state.rowCount;
 		}
 	}
-	return state;
 }
 
 inline void solveJointVelocityLimitIteration(
 	Articulation& articulation, JointVelocityLimitState& state) {
-	for (JointVelocityLimitRow& row : state.rows) {
+	for (int rowIndex = 0; rowIndex < state.rowCount; ++rowIndex) {
+		JointVelocityLimitRow& row = state.rows[rowIndex];
 		const float velocity = jointAxisRelativeVelocity(articulation, row.linkId, row.axisInChild);
 		const float limitedVelocity =
 			std::clamp(velocity, -row.maximumVelocity, row.maximumVelocity);

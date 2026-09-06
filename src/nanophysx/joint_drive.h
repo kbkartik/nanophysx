@@ -33,6 +33,7 @@ struct ImplicitDriveRow {
 
 struct ImplicitDriveState {
 	std::vector<ImplicitDriveRow> rows;
+	int rowCount = 0;
 };
 
 inline ImplicitDriveCoefficients computeImplicitDriveCoefficients(float stiffness,
@@ -51,16 +52,18 @@ inline ImplicitDriveCoefficients computeImplicitDriveCoefficients(float stiffnes
 	return coefficients;
 }
 
-inline ImplicitDriveState prepareImplicitDrive(Articulation& articulation,
+inline void prepareImplicitDrive(Articulation& articulation,
 	float dt,
 	const ABAScratch& scratch,
-	ImpulseResponseScratch& responseScratch) {
-	ImplicitDriveState state;
+	ImpulseResponseScratch& responseScratch,
+	ImplicitDriveState& state) {
+	state.rowCount = 0;
 	if (dt <= 0.0f) {
-		return state;
+		return;
 	}
 
-	JointAxisImpulseResponse response;
+	// Keep row objects alive so their response vectors retain storage.
+	state.rows.resize(articulation.dofCount());
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		const JointVector positionError = jointDrivePositionError(articulation, linkId);
@@ -73,14 +76,18 @@ inline ImplicitDriveState prepareImplicitDrive(Articulation& articulation,
 			}
 			const Vec3 axisInChild =
 				normalizedOrZero(spatialMotionAngular(joint.motionSubspace(localDof)));
-			computeJointAxisImpulseResponse(
-				articulation, linkId, localDof, scratch, responseScratch, response);
-			if (axisInChild.squaredNorm() == 0.0f
-				|| response.response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
+			ImplicitDriveRow& row = state.rows[state.rowCount];
+			const float response = computeJointAxisImpulseResponse(articulation,
+				linkId,
+				localDof,
+				scratch,
+				responseScratch,
+				row.jointDeltaVelocityPerImpulse);
+			if (axisInChild.squaredNorm() == 0.0f || response <= MIN_JOINT_CONSTRAINT_RESPONSE) {
 				continue;
 			}
 
-			ImplicitDriveRow row;
+			row.accumulatedImpulse = 0.0f;
 			row.linkId = linkId;
 			row.localDof = localDof;
 			row.axisInChild = axisInChild;
@@ -90,18 +97,17 @@ inline ImplicitDriveState prepareImplicitDrive(Articulation& articulation,
 			row.coefficients = computeImplicitDriveCoefficients(joint.kp[localDof],
 				joint.kd[localDof],
 				dt,
-				response.response,
+				response,
 				positionError(localDof),
 				joint.targetQd[localDof]);
-			row.jointDeltaVelocityPerImpulse = response.jointDeltaVelocityPerImpulse;
-			state.rows.push_back(row);
+			++state.rowCount;
 		}
 	}
-	return state;
 }
 
 inline void solveImplicitDriveIteration(Articulation& articulation, ImplicitDriveState& state) {
-	for (ImplicitDriveRow& row : state.rows) {
+	for (int rowIndex = 0; rowIndex < state.rowCount; ++rowIndex) {
+		ImplicitDriveRow& row = state.rows[rowIndex];
 		const float velocity = jointAxisRelativeVelocity(articulation, row.linkId, row.axisInChild);
 		const float impulse = row.accumulatedImpulse * row.coefficients.impulseMultiplier
 			+ velocity * row.coefficients.velocityMultiplier

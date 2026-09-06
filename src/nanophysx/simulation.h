@@ -26,7 +26,7 @@ struct Simulation {
 
 	void clearTransientState() {
 		::clearTransientState(manifolds, articulation, rigidBody);
-		scratch.contacts.clear();
+		scratch = SimulationScratch{};
 	}
 
 	StepStatus step() {
