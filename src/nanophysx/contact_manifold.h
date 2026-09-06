@@ -70,6 +70,12 @@ inline bool sameContactPair(const ContactManifold& manifold, const ContactPoint&
 		&& sameContactBody(manifold.bodyB, contact.bodyB);
 }
 
+inline bool sameContactPatch(const ContactPoint& a, const ContactPoint& b) {
+	return a.cacheManifoldIndex >= 0 && a.cacheFrictionPatchIndex >= 0
+		&& a.cacheManifoldIndex == b.cacheManifoldIndex
+		&& a.cacheFrictionPatchIndex == b.cacheFrictionPatchIndex;
+}
+
 inline bool contactBodyUsesCapsule(const ContactBody& body) {
 	switch (body.type) {
 		case ContactBodyType::Static:

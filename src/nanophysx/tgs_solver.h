@@ -88,13 +88,6 @@ inline TGSContactSolveGroup tgsContactSolveGroup(const ContactPoint& contact) {
 		? TGSContactSolveGroup::Static
 		: TGSContactSolveGroup::Dynamic;
 }
-
-inline bool sameTGSContactPatch(const ContactPoint& a, const ContactPoint& b) {
-	return a.cacheManifoldIndex >= 0 && a.cacheFrictionPatchIndex >= 0
-		&& a.cacheManifoldIndex == b.cacheManifoldIndex
-		&& a.cacheFrictionPatchIndex == b.cacheFrictionPatchIndex;
-}
-
 inline Eigen::VectorXf tgsJointVelocities(const Articulation& articulation) {
 	Eigen::VectorXf velocities = Eigen::VectorXf::Zero(articulation.dofCount());
 	for (const Link& link : articulation.links) {
@@ -453,7 +446,7 @@ inline void solveTGSContactGroup(ContactManifoldCache& manifolds,
 	while (patchStart < static_cast<int>(contacts.size())) {
 		int patchEnd = patchStart + 1;
 		while (patchEnd < static_cast<int>(contacts.size())
-			&& sameTGSContactPatch(contacts[patchStart], contacts[patchEnd])) {
+			&& sameContactPatch(contacts[patchStart], contacts[patchEnd])) {
 			++patchEnd;
 		}
 

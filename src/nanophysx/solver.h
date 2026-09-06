@@ -64,12 +64,6 @@ inline ContactSolveGroup contactSolveGroup(const ContactPoint& contact) {
 		: ContactSolveGroup::Dynamic;
 }
 
-inline bool sameContactPatch(const ContactPoint& a, const ContactPoint& b) {
-	return a.cacheManifoldIndex >= 0 && a.cacheFrictionPatchIndex >= 0
-		&& a.cacheManifoldIndex == b.cacheManifoldIndex
-		&& a.cacheFrictionPatchIndex == b.cacheFrictionPatchIndex;
-}
-
 inline std::vector<FrictionAnchorSolverRow> prepareContactSolve(ContactManifoldCache& manifolds,
 	std::vector<ContactPoint>& contacts,
 	float dt,
