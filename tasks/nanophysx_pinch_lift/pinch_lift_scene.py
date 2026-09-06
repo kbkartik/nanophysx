@@ -118,13 +118,10 @@ class PinchLiftScene:
                 raise ValueError(f"unknown physical hand link name: {link_name}")
             self.contact_sensor_link_ids.append(self.physical_link_ids[link_name])
 
-    def contact_sensor_values(self) -> tuple[np.ndarray, np.ndarray]:
-        sensor_count = len(self.contact_sensor_link_ids)
-        # Both returned arrays are resolved in W; positions have units of meters.
-        normal_forces_w = np.zeros((sensor_count, 3), dtype=np.float32)
-        contact_positions_w = np.full(
-            (sensor_count, CONTACT_SENSOR_POINT_CAPACITY, 3), np.nan, dtype=np.float32
-        )
+    def read_contact_sensors(self, normal_forces_w, contact_positions_w):
+        # Fill world forces and positions in the supplied sensor buffers.
+        normal_forces_w.fill(0.0)
+        contact_positions_w.fill(np.nan)
         for sensor_index, link_id in enumerate(self.contact_sensor_link_ids):
             forces_w, positions_w = self.simulation.articulation_rigid_body_contacts(link_id)
             forces_w = np.asarray(forces_w, dtype=np.float32)
@@ -133,4 +130,3 @@ class PinchLiftScene:
                 normal_forces_w[sensor_index] += force_w
             position_count = min(positions_w.shape[0], CONTACT_SENSOR_POINT_CAPACITY)
             contact_positions_w[sensor_index, :position_count] = positions_w[:position_count]
-        return normal_forces_w, contact_positions_w

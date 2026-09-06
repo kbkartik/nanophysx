@@ -7,7 +7,7 @@ from typing import ClassVar
 import gymnasium as gym
 import numpy as np
 import yaml
-from pinch_lift_scene import PinchLiftScene
+from pinch_lift_scene import CONTACT_SENSOR_POINT_CAPACITY, PinchLiftScene
 
 import nanosim as ns
 
@@ -97,15 +97,17 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
             self.config.cube_xy_drift_kernel_width, "cube_xy_drift_kernel_width"
         )
 
-        raw_normal_force_w, raw_contact_positions_w = self.scene.contact_sensor_values()
-        self.normal_force_w = np.zeros_like(raw_normal_force_w)
+        sensor_count = len(self.scene.contact_sensor_link_ids)
+        self.normal_force_w = np.zeros((sensor_count, 3), dtype=np.float32)
         self.contact_force_metric_names = tuple(
             f"{link_name}_magnitude" for link_name in self.config.contact_sensor_link_names
         )
-        self.contact_force_magnitudes = np.zeros(raw_normal_force_w.shape[0], dtype=np.float32)
-        self.contact_positions_w = raw_contact_positions_w.copy()
+        self.contact_force_magnitudes = np.zeros(sensor_count, dtype=np.float32)
+        self.contact_positions_w = np.full(
+            (sensor_count, CONTACT_SENSOR_POINT_CAPACITY, 3), np.nan, dtype=np.float32
+        )
         self.normal_force_samples_w = np.zeros(
-            (self.scene.contact_force_history_length,) + raw_normal_force_w.shape,
+            (self.scene.contact_force_history_length,) + self.normal_force_w.shape,
             dtype=np.float32,
         )
         self.normal_force_sample_index = 0
@@ -387,13 +389,13 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
         self.contact_positions_w.fill(np.nan)
 
     def update_contact_sensor(self) -> None:
-        raw_normal_force_w, contact_positions_w = self.scene.contact_sensor_values()
-        self.normal_force_samples_w[self.normal_force_sample_index] = raw_normal_force_w
+        self.scene.read_contact_sensors(
+            self.normal_force_samples_w[self.normal_force_sample_index], self.contact_positions_w
+        )
         self.normal_force_sample_index = (
             self.normal_force_sample_index + 1
         ) % self.scene.contact_force_history_length
-        self.normal_force_w[:] = np.mean(self.normal_force_samples_w, axis=0)
-        self.contact_positions_w[:] = contact_positions_w
+        np.mean(self.normal_force_samples_w, axis=0, out=self.normal_force_w)
 
     def reset_episode(self) -> None:
         self.episode_step = 0
