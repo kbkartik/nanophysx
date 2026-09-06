@@ -598,7 +598,8 @@ inline void advanceTGSTemporalState(
 			temporalJoint.q[0] += joint.qd[0] * state.stepDt;
 		}
 	}
-	state.temporalArticulation.updateKinematics();
+	// Temporal contact errors only need predicted poses.
+	state.temporalArticulation.updatePoses();
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		const Joint& joint = articulation.links[linkId].joint;
 		const Joint& temporalJoint = state.temporalArticulation.links[linkId].joint;

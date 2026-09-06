@@ -217,7 +217,8 @@ inline void finishPGSSolve(ContactManifoldCache& manifolds,
 					+ (joint.qd[localDof] - state.velocityBeforeConstraints(globalDof)) / dt);
 		}
 	}
-	articulation.updateKinematics();
+	// Joint positions stay fixed during the PGS solve.
+	articulation.updateVelocities();
 }
 
 // Solve prepared contacts and articulation-internal rows without advancing poses.
