@@ -92,5 +92,5 @@ inline void applyJointConstraintImpulse(Articulation& articulation,
 				joint.qd[localDof] + jointDeltaVelocityPerImpulse(globalDof) * deltaImpulse);
 		}
 	}
-	articulation.updateKinematics();
+	articulation.updateVelocities();
 }

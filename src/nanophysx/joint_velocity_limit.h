@@ -44,7 +44,7 @@ inline float preScaleJointVelocitiesToLimits(Articulation& articulation) {
 			joint.setVelocity(localDof, joint.qd[localDof] * ratio);
 		}
 	}
-	articulation.updateKinematics();
+	articulation.updateVelocities();
 	return ratio;
 }
 

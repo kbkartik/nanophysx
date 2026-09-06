@@ -351,7 +351,7 @@ inline StepStatus stepPGS(ContactManifoldCache& manifolds,
 		scratch.linkAccelerations);
 	articulation.integrateJointVelocities(scratch.accelerations, dt);
 	rigidBody.integrateVelocities(dt, settings.rigidBodyMomentumDampingRate);
-	articulation.updateKinematics();
+	articulation.updateVelocities();
 
 	scratch.candidatePairs.clear();
 	generateCandidatePairs(&articulation, &rigidBody, scratch.candidatePairs);
@@ -424,7 +424,7 @@ inline StepStatus stepTGS(ContactManifoldCache& manifolds,
 		scratch.linkAccelerations);
 	articulation.integrateJointVelocities(scratch.accelerations, dt);
 	rigidBody.integrateVelocities(dt, settings.rigidBodyMomentumDampingRate);
-	articulation.updateKinematics();
+	articulation.updateVelocities();
 
 	scratch.candidatePairs.clear();
 	generateCandidatePairs(&articulation, &rigidBody, scratch.candidatePairs);

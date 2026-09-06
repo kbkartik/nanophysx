@@ -93,12 +93,13 @@ struct Joint {
 	std::array<bool, MaxJointDofs> motorEnabled = {false};
 	std::array<bool, MaxJointDofs> dofLocked = {false};
 
-	// Current parent-to-child coordinate transform q_CP, refreshed by updateKinematics():
+	// Current parent-to-child coordinate transform q_CP, refreshed by updatePoses():
 	// v_C = rotationParentToChild * v_P. It changes a vector's resolved frame from
 	// P to C; its conjugate q_PC is the child pose orientation relative to P.
 	Quat rotationParentToChild = Quat::Identity();
 	// r_PC^C: P origin -> C origin, resolved in C; units: m.
 	Vec3 parentComToChildComInChild = Vec3::Zero();
+	SpatialMat parentToChildMotion = SpatialMat::Identity();
 
 	int dofCount() const {
 		return 1;
@@ -249,9 +250,7 @@ struct Articulation {
 		return velocity;
 	}
 
-	void updateKinematics() {
-		// compSerialLinkVelocities and compTreeLinkVelocities share this pass.
-		// Serial uses h = i - 1; tree uses h = joint.parentLink.
+	void updatePoses() {
 		for (int jointId = 0; jointId < jointCount(); ++jointId) {
 			Joint& joint = links[jointId].joint;
 			assert(joint.childLink == jointId);
@@ -268,15 +267,30 @@ struct Articulation {
 
 			// parentToChildMotion is X_CP: parent twist in P -> child twist in C,
 			// shifted from P's origin to C's origin.
-			const SpatialMat parentToChildMotion = getSpatialTransformationMat(
+			joint.parentToChildMotion = getSpatialTransformationMat(
 				joint.rotationParentToChild, joint.parentComToChildComInChild);
+		}
+	}
+
+	// Refresh poses before this pass when joint positions or the base pose change.
+	void updateVelocities() {
+		// compSerialLinkVelocities and compTreeLinkVelocities share this pass.
+		// Serial uses h = i - 1; tree uses h = joint.parentLink.
+		for (Link& child : links) {
+			const Joint& joint = child.joint;
 			SpatialVec parentVelocityInChild = SpatialVec::Zero();
 			if (joint.parentLink >= 0) {
-				parentVelocityInChild = parentToChildMotion * links[joint.parentLink].twistLocal;
+				parentVelocityInChild =
+					joint.parentToChildMotion * links[joint.parentLink].twistLocal;
 			}
 			// child.twistLocal stores [omega_C; v_C] at C's origin, in C.
 			child.twistLocal = parentVelocityInChild + jointVelocityLocal(joint.childLink);
 		}
+	}
+
+	void updateKinematics() {
+		updatePoses();
+		updateVelocities();
 	}
 
 	void integrateJointVelocities(const Eigen::VectorXf& accelerations, float dt) {

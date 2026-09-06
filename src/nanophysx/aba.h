@@ -605,7 +605,7 @@ inline void applyImpulseToJointVelocities(Articulation& articulation,
 			joint.setVelocity(localDof, joint.qd[localDof] + deltaVelocity);
 		}
 	}
-	articulation.updateKinematics();
+	articulation.updateVelocities();
 }
 
 // Build K, which maps a point impulse to the resulting point velocity change.
