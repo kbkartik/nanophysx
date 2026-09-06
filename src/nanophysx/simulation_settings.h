@@ -28,6 +28,11 @@ enum class SolverType {
 	TGS = 1,
 };
 
+enum class ContactResponseMode {
+	KMatrix,
+	ImpulseResponseBasis,
+};
+
 // Values controlling contact persistence between physics steps.
 struct ContactManifoldSettings {
 	float matchDistance = 0.0005f;
@@ -46,6 +51,7 @@ struct SimulationSettings {
 	Eigen::Vector3f gravity = Eigen::Vector3f(0.0f, 0.0f, -9.81f);	// Resolved in world.
 	float rigidBodyMomentumDampingRate = 0.1f;
 	SolverType solverType = SolverType::PGS;
+	ContactResponseMode contactResponseMode = ContactResponseMode::KMatrix;
 	PGSSolverSettings pgs;
 	TGSSolverSettings tgs;
 	ContactManifoldSettings contactManifold;

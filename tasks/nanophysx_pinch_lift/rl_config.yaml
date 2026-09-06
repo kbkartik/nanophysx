@@ -19,6 +19,7 @@ training:
 
 environment:
   solver: tgs
+  contact_response_mode: k_matrix
   pgs_position_iterations: 50
   pgs_velocity_iterations: 1
   tgs_position_iterations: 24

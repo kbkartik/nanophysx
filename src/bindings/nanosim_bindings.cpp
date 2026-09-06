@@ -302,6 +302,9 @@ PYBIND11_MODULE(_nanosim, module) {
 	py::enum_<SolverType>(module, "SolverType")
 		.value("PGS", SolverType::PGS)
 		.value("TGS", SolverType::TGS);
+	py::enum_<ContactResponseMode>(module, "ContactResponseMode")
+		.value("K_MATRIX", ContactResponseMode::KMatrix)
+		.value("IMPULSE_RESPONSE_BASIS", ContactResponseMode::ImpulseResponseBasis);
 	py::enum_<MaterialCombineMode>(module, "MaterialCombineMode")
 		.value("AVERAGE", MaterialCombineMode::Average)
 		.value("MINIMUM", MaterialCombineMode::Minimum)
@@ -355,6 +358,7 @@ PYBIND11_MODULE(_nanosim, module) {
 		.def_readwrite(
 			"rigid_body_momentum_damping_rate", &SimulationSettings::rigidBodyMomentumDampingRate)
 		.def_readwrite("solver_type", &SimulationSettings::solverType)
+		.def_readwrite("contact_response_mode", &SimulationSettings::contactResponseMode)
 		.def_property_readonly(
 			"pgs",
 			[](SimulationSettings& settings) -> PGSSolverSettings& { return settings.pgs; },

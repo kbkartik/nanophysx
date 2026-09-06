@@ -60,6 +60,8 @@ struct ContactPoint {
 	// K maps a contact impulse to relative witness-point velocity change.
 	Mat3 effectiveInvMassMatrixWorld = Mat3::Zero();
 	float effectiveInvMassNormal = 0.0f;
+	float effectiveInvMassTangent0 = 0.0f;
+	float effectiveInvMassTangent1 = 0.0f;
 	float cfm = 0.0f;  // Added to articulation-involving row responses.
 
 	// Bias terms are target velocities: normal bias corrects penetration or

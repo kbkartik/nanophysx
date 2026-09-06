@@ -317,14 +317,7 @@ inline TGSContactTemporalRow prepareTGSContactPoint(ContactPoint& contact,
 	buildWorldTangents(
 		contact.normalWorld, velocityA - velocityB, contact.tangent0World, contact.tangent1World);
 
-	// PhysX-parity approximation: summing the two responses is exact only for
-	// independent systems. For two links of one articulation, the +j/-j relative
-	// response is K_AA - K_AB - K_BA + K_BB and requires a coupled self-response.
-	contact.effectiveInvMassMatrixWorld =
-		computeBodyEffectiveMass(contact.bodyA, contact.pointAWorld, scratch)
-		+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld, scratch);
-	contact.cfm = std::max(bodyCfm(contact.bodyA), bodyCfm(contact.bodyB));
-	contact.effectiveInvMassNormal = contactConstraintResponseAlong(contact, contact.normalWorld);
+	prepareContactResponse(contact, scratch);
 
 	row.localPointA = bodyLocalPoint(contact.bodyA, contact.pointAWorld);
 	row.localPointB = bodyLocalPoint(contact.bodyB, contact.pointBWorld);
@@ -412,8 +405,8 @@ inline void solveTGSFrictionRow(FrictionAnchorSolverRow& row,
 	const Vec3 anchorError = pointA - pointB;
 	const float biasScale = frictionAnchorBiasFactor * contactScale / stepDt;
 	const Vec3 relativeVelocity = relativeContactVelocityWorld(row.contact);
-	const float response0 = contactConstraintResponseAlong(row.contact, row.contact.tangent0World);
-	const float response1 = contactConstraintResponseAlong(row.contact, row.contact.tangent1World);
+	const float response0 = row.contact.effectiveInvMassTangent0;
+	const float response1 = row.contact.effectiveInvMassTangent1;
 	const float oldImpulse0 = row.contact.frictionLambda0;
 	const float oldImpulse1 = row.contact.frictionLambda1;
 	float candidate0 = oldImpulse0;

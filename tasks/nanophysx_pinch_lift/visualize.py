@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from matplotlib.animation import FuncAnimation
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-from pinch_lift_env import NanoPinchLiftEnv
+from pinch_lift_env import CONTACT_RESPONSE_MODES, NanoPinchLiftEnv
 from pinch_lift_scene import SCENE_PATH
 from policy import Agent
 
@@ -242,10 +242,12 @@ def latest_checkpoint() -> Path:
 
 
 def load_policy(
-    checkpoint_path: Path, seed: int | None
+    checkpoint_path: Path, seed: int | None, contact_response_mode=None
 ) -> tuple[NanoPinchLiftEnv, Agent, np.ndarray, int]:
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     environment_config = checkpoint["environment_config"].copy()
+    if contact_response_mode is not None:
+        environment_config["contact_response_mode"] = contact_response_mode
     environment = NanoPinchLiftEnv(environment_config)
     agent = Agent(environment.observation_space.shape[0], environment.action_space.shape[0])
     agent.load_state_dict(checkpoint["agent"])
@@ -282,9 +284,11 @@ def capture_state(environment: NanoPinchLiftEnv) -> dict[str, np.ndarray]:
 
 
 def record_episode(
-    checkpoint_path: Path, seed: int | None
+    checkpoint_path: Path, seed: int | None, contact_response_mode=None
 ) -> tuple[list[dict[str, Any]], dict[str, float | int | bool | str]]:
-    environment, agent, observation, reset_seed = load_policy(checkpoint_path, seed)
+    environment, agent, observation, reset_seed = load_policy(
+        checkpoint_path, seed, contact_response_mode
+    )
     frames = [frame(0.0, capture_state(environment))]
     episode_return = 0.0
     maximum_lift = 0.0
@@ -318,13 +322,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Visualize a trained pinch-and-lift policy.")
     parser.add_argument("--checkpoint", type=Path, help="Defaults to the newest checkpoint.")
     parser.add_argument("--seed", type=int, help="Defaults to the training seed.")
+    parser.add_argument(
+        "--contact-response-mode",
+        choices=CONTACT_RESPONSE_MODES,
+        help="Override the contact response mode saved in the checkpoint.",
+    )
     parser.add_argument("--speed", type=float, default=2.0, help="Playback multiplier.")
     args = parser.parse_args()
     if args.speed <= 0.0:
         parser.error("--speed must be greater than zero")
 
     checkpoint_path = (args.checkpoint or latest_checkpoint()).resolve()
-    frames, summary = record_episode(checkpoint_path, args.seed)
+    frames, summary = record_episode(checkpoint_path, args.seed, args.contact_response_mode)
     outcome = "success" if summary["is_success"] else summary["failure_reason"]
     print(f"checkpoint={checkpoint_path}")
     print(

@@ -52,6 +52,7 @@ class PinchLiftScene:
         pgs_velocity_iterations: int,
         tgs_position_iterations: int,
         tgs_velocity_iterations: int,
+        contact_response_mode,
     ) -> None:
         self.description = load_mjcf(SCENE_PATH)
         self.dof_names = self.description.hand_joint_names
@@ -63,6 +64,7 @@ class PinchLiftScene:
         settings = ns.SimulationSettings()
         settings.rigid_body_momentum_damping_rate = RIGID_BODY_MOMENTUM_DAMPING_RATE
         settings.solver_type = solver_type
+        settings.contact_response_mode = contact_response_mode
         settings.pgs.position_iterations = pgs_position_iterations
         settings.pgs.velocity_iterations = pgs_velocity_iterations
         settings.tgs.position_iterations = tgs_position_iterations

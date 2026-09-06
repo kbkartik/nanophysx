@@ -134,10 +134,6 @@ inline float effectiveInvMassAlong(const Mat3& effectiveInvMassMatrix, const Vec
 	return dot(direction, effectiveInvMassMatrix * direction);
 }
 
-inline float contactConstraintResponseAlong(const ContactPoint& contact, const Vec3& direction) {
-	return effectiveInvMassAlong(contact.effectiveInvMassMatrixWorld, direction) + contact.cfm;
-}
-
 inline Mat3 computeArticulationLinkEffectiveMass(
 	Articulation& articulation, int linkId, const Vec3& pointWorld, ArticulationScratch& scratch) {
 	const Transform3& linkPose = articulation.links[linkId].poseWorld;
@@ -165,6 +161,58 @@ inline Mat3 computeBodyEffectiveMass(
 	}
 
 	return Mat3::Zero();
+}
+
+// Query one direction without constructing a point response matrix.
+inline float bodyImpulseResponseAlong(const ContactBody& body,
+	const Vec3& pointWorld,
+	const Vec3& direction,
+	const std::vector<LinkImpulseResponseBasis>& responses) {
+	if (body.type == ContactBodyType::Static) {
+		return 0.0f;
+	}
+	if (body.type == ContactBodyType::RigidBody) {
+		const Vec3 r = pointWorld - body.rigid->position;
+		const Vec3 deltaLinearWorld = body.rigid->inverseMass * direction;
+		const Vec3 deltaAngularWorld = body.rigid->I_inv * cross(r, direction);
+		return dot(direction, deltaLinearWorld + cross(deltaAngularWorld, r));
+	}
+	return computeCachedNormalResponse(
+		*body.articulation, body.linkId, pointWorld, direction, responses);
+}
+
+inline float contactConstraintResponseAlong(
+	const ContactPoint& contact, const Vec3& direction, const ArticulationScratch& scratch) {
+	if (scratch.contactResponseMode == ContactResponseMode::KMatrix) {
+		return effectiveInvMassAlong(contact.effectiveInvMassMatrixWorld, direction) + contact.cfm;
+	}
+	return bodyImpulseResponseAlong(
+			   contact.bodyA, contact.pointAWorld, direction, scratch.impulseResponseBasis)
+		+ bodyImpulseResponseAlong(
+			contact.bodyB, contact.pointBWorld, direction, scratch.impulseResponseBasis)
+		+ contact.cfm;
+}
+
+// Prepare the normal and tangent responses for contacts and friction anchors.
+// PhysX-parity approximation if we use K matrix: summing the two responses is exact only for
+// independent systems. For two links of one articulation, the +j/-j relative
+// response is K_AA - K_AB - K_BA + K_BB and requires a coupled self-response.
+inline void prepareContactResponse(ContactPoint& contact, ArticulationScratch& scratch) {
+	// Summing responses preserves the existing approximation for two links of one articulation.
+	if (scratch.contactResponseMode == ContactResponseMode::KMatrix) {
+		contact.effectiveInvMassMatrixWorld =
+			computeBodyEffectiveMass(contact.bodyA, contact.pointAWorld, scratch)
+			+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld, scratch);
+	} else {
+		contact.effectiveInvMassMatrixWorld.setZero();
+	}
+	contact.cfm = std::max(bodyCfm(contact.bodyA), bodyCfm(contact.bodyB));
+	contact.effectiveInvMassNormal =
+		contactConstraintResponseAlong(contact, contact.normalWorld, scratch);
+	contact.effectiveInvMassTangent0 =
+		contactConstraintResponseAlong(contact, contact.tangent0World, scratch);
+	contact.effectiveInvMassTangent1 =
+		contactConstraintResponseAlong(contact, contact.tangent1World, scratch);
 }
 
 // Measure world-space velocity at the contact point for each body type.
@@ -215,15 +263,7 @@ inline void prepareContactPoint(ContactPoint& contact,
 	buildWorldTangents(
 		contact.normalWorld, velocityA - velocityB, contact.tangent0World, contact.tangent1World);
 
-	// PhysX-parity approximation: summing the two responses is exact only for
-	// independent systems. For two links of one articulation, the +j/-j relative
-	// response is K_AA - K_AB - K_BA + K_BB and requires a coupled self-response.
-	const Mat3 K = computeBodyEffectiveMass(contact.bodyA, contact.pointAWorld, scratch)
-		+ computeBodyEffectiveMass(contact.bodyB, contact.pointBWorld, scratch);
-	contact.effectiveInvMassMatrixWorld = K;
-	contact.cfm = std::max(bodyCfm(contact.bodyA), bodyCfm(contact.bodyB));
-
-	contact.effectiveInvMassNormal = contactConstraintResponseAlong(contact, contact.normalWorld);
+	prepareContactResponse(contact, scratch);
 
 	// Penetrating contacts use Baumgarte correction. Separated contacts inside
 	// the contact-offset shell may close only as far as the rest distance.
@@ -294,6 +334,7 @@ inline float clampFrictionImpulse(float proposed, float staticLimit, float dynam
 
 inline Vec3 updateFrictionLambda(ContactPoint& contact,
 	const Vec3& tangentWorld,
+	float tangentEffectiveInvMass,
 	float frictionBias,
 	float& frictionLambda,
 	bool& staticFrictionBroken) {
@@ -304,7 +345,6 @@ inline Vec3 updateFrictionLambda(ContactPoint& contact,
 	}
 
 	const Vec3 velocityWorld = relativeContactVelocityWorld(contact);
-	const float tangentEffectiveInvMass = contactConstraintResponseAlong(contact, tangentWorld);
 
 	float deltaLambda = 0.0f;
 	if (tangentEffectiveInvMass > MIN_EFFECTIVE_INVERSE_MASS) {

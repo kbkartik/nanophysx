@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 from parallel_env import ParallelEnv
-from pinch_lift_env import load_rl_config
+from pinch_lift_env import CONTACT_RESPONSE_MODES, load_rl_config
 from policy import Agent
 from torch import nn, optim
 from torch.utils.tensorboard import SummaryWriter
@@ -91,7 +91,11 @@ def train(args: SimpleNamespace, environment_config: dict) -> Path:
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     print(f"device={device} ppo_updates={args.ppo_updates} total_timesteps={total_timesteps}")
 
-    run_path = ROOT / "runs" / f"nanophysx_pinch_lift__{args.seed}__{int(time.time())}"
+    run_name = (
+        f"nanophysx_pinch_lift__{environment_config['solver']}__"
+        f"{environment_config['contact_response_mode']}__{args.seed}__{int(time.time())}"
+    )
+    run_path = ROOT / "runs" / run_name
     run_path.mkdir(parents=True, exist_ok=False)
     writer = SummaryWriter(run_path)
     environments = ParallelEnv(environment_config, args.num_envs, args.num_workers)
@@ -276,6 +280,9 @@ if __name__ == "__main__":
         type=Path,
         default=Path(__file__).with_name("rl_config.yaml"),
     )
+    parser.add_argument("--contact-response-mode", choices=CONTACT_RESPONSE_MODES)
     command_line = parser.parse_args()
     training_config, environment_config = load_config(command_line.config)
+    if command_line.contact_response_mode is not None:
+        environment_config["contact_response_mode"] = command_line.contact_response_mode
     train(training_config, environment_config)

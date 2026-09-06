@@ -99,6 +99,7 @@ inline void solveFrictionAnchorRow(FrictionAnchorSolverRow& row, ArticulationScr
 	row.staticFrictionBroken = false;
 	const Vec3 deltaFrictionLambda0 = updateFrictionLambda(row.contact,
 		row.contact.tangent0World,
+		row.contact.effectiveInvMassTangent0,
 		row.contact.frictionBias0,
 		row.contact.frictionLambda0,
 		row.staticFrictionBroken);
@@ -106,6 +107,7 @@ inline void solveFrictionAnchorRow(FrictionAnchorSolverRow& row, ArticulationScr
 
 	const Vec3 deltaFrictionLambda1 = updateFrictionLambda(row.contact,
 		row.contact.tangent1World,
+		row.contact.effectiveInvMassTangent1,
 		row.contact.frictionBias1,
 		row.contact.frictionLambda1,
 		row.staticFrictionBroken);
@@ -342,6 +344,13 @@ inline StepStatus stepPGS(ContactManifoldCache& manifolds,
 	}
 
 	prepareABAScratch(articulation, scratch.articulation.aba);
+	scratch.articulation.contactResponseMode = settings.contactResponseMode;
+	if (settings.contactResponseMode == ContactResponseMode::ImpulseResponseBasis) {
+		computeImpulseResponseBasis(articulation,
+			scratch.articulation.aba,
+			scratch.articulation.impulseResponse,
+			scratch.articulation.impulseResponseBasis);
+	}
 	forwardDynamicsABA(articulation,
 		scratch.appliedForces,
 		gravity,
@@ -415,6 +424,13 @@ inline StepStatus stepTGS(ContactManifoldCache& manifolds,
 	// PhysX TGS applies ordinary external forces over the full simulation step
 	// once, then advances only constraint-corrected temporary poses per substep.
 	prepareABAScratch(articulation, scratch.articulation.aba);
+	scratch.articulation.contactResponseMode = settings.contactResponseMode;
+	if (settings.contactResponseMode == ContactResponseMode::ImpulseResponseBasis) {
+		computeImpulseResponseBasis(articulation,
+			scratch.articulation.aba,
+			scratch.articulation.impulseResponse,
+			scratch.articulation.impulseResponseBasis);
+	}
 	forwardDynamicsABA(articulation,
 		scratch.appliedForces,
 		gravity,

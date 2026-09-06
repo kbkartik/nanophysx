@@ -11,6 +11,11 @@ from pinch_lift_scene import PinchLiftScene
 
 import nanosim as ns
 
+CONTACT_RESPONSE_MODES = {
+    "k_matrix": ns.ContactResponseMode.K_MATRIX,
+    "impulse_response_basis": ns.ContactResponseMode.IMPULSE_RESPONSE_BASIS,
+}
+
 REWARD_METRIC_NAMES = (
     "contact_pinch",
     "lift",
@@ -69,6 +74,7 @@ class NanoPinchLiftEnv(gym.Env[np.ndarray, np.ndarray]):
             self.config.pgs_velocity_iterations,
             self.config.tgs_position_iterations,
             self.config.tgs_velocity_iterations,
+            CONTACT_RESPONSE_MODES[self.config.contact_response_mode],
         )
         self.simulation = self.scene.simulation
         self.hand = self.scene.hand

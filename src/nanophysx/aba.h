@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "articulation.h"
+#include "simulation_settings.h"
 
 /*
 Articulated-body forward dynamics and impulse response.
@@ -58,12 +59,6 @@ struct ImpulseResponseScratch {
 	std::vector<SpatialVec> linkTwists;
 };
 
-// Reusable ABA and impulse response data for one articulation.
-struct ArticulationScratch {
-	ABAScratch aba;
-	ImpulseResponseScratch impulseResponse;
-};
-
 enum class ImpulseVelocityRecovery {
 	PathToImpulseLink,
 	WholeTree,
@@ -86,6 +81,14 @@ struct LinkImpulseResponseBasis {
 		}
 		return deltaVelocity;
 	}
+};
+
+// Reusable ABA and impulse response data for one articulation.
+struct ArticulationScratch {
+	ABAScratch aba;
+	ImpulseResponseScratch impulseResponse;
+	ContactResponseMode contactResponseMode = ContactResponseMode::KMatrix;
+	std::vector<LinkImpulseResponseBasis> impulseResponseBasis;
 };
 
 // Compute one joint's Ihat_i_A S_i, D_i, inverse, and reduction.
@@ -635,18 +638,19 @@ inline Mat3 computeArticulationPointEffectiveInverseMass(Articulation& articulat
 
 // Cached impulse response helpers.
 // Compute and cache each link's local delta velocity for the six unit spatial test impulses.
-inline void computeImpulseResponseBasis(
-	Articulation& articulation, std::vector<LinkImpulseResponseBasis>& responses) {
-	const ABAScratch scratch = prepareABAScratch(articulation);
+inline void computeImpulseResponseBasis(const Articulation& articulation,
+	const ABAScratch& scratch,
+	ImpulseResponseScratch& responseScratch,
+	std::vector<LinkImpulseResponseBasis>& responses) {
 	responses.assign(articulation.linkCount(), LinkImpulseResponseBasis{});
 	// Cache the six local spatial basis responses for each link.
 	for (int linkId = 0; linkId < articulation.linkCount(); ++linkId) {
 		for (int axis = 0; axis < 6; ++axis) {
 			SpatialVec impulse = SpatialVec::Zero();
 			impulse(axis) = 1.0f;
-			responses[linkId].linkResponses[axis] =
-				articulationImpulseResponseLocal(articulation, linkId, impulse, scratch)
-					.linkDeltaVelocity;
+			articulationImpulseResponseLocal(
+				articulation, linkId, impulse, scratch, responseScratch);
+			responses[linkId].linkResponses[axis] = responseScratch.result.linkDeltaVelocity;
 		}
 	}
 }
