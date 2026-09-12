@@ -17,7 +17,7 @@ The pinch-and-lift task is a downstream example, not part of the physics engine:
 - `src/controllers/` contains reusable controllers that are outside the core physics target.
 - `src/nanosim` is the public Python API source package.
 - `src/nanosim/mjcf.py` translates the fixed pinch-and-lift MJCF subset into nanophysx.
-- `src/bindings/nanosim_bindings.cpp` implements its private native `_nanosim` module.
+- `src/bindings/nanophysx_bindings.cpp` implements its private native `_nanosim` module.
 - `tasks/pinch_lift_models/` contains the shared hand, cube, ground, actuator, and collision model.
 - `tasks/nanophysx_pinch_lift/pinch_lift_scene.py` wraps that model for nanophysx.
 - `tasks/nanophysx_pinch_lift/pinch_lift_env.py` owns actions, observations, rewards, resets, and termination.

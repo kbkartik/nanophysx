@@ -10,11 +10,10 @@ import numpy as np
 import torch
 from matplotlib.animation import FuncAnimation
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-from pinch_lift_env import CONTACT_RESPONSE_MODES, NanoPinchLiftEnv
-from pinch_lift_scene import SCENE_PATH
+from pinch_lift_env import NanoPinchLiftEnv
 from policy import Agent
 
-from nanosim.mjcf import load_mjcf
+from nanosim.model import CONTACT_RESPONSE_MODES
 
 ROOT = Path(__file__).resolve().parents[2]
 CM_PER_METER = 100.0
@@ -22,15 +21,6 @@ CAPSULE_RADIAL_SEGMENTS = 16
 CAPSULE_HEMISPHERE_RINGS = 5
 LINK_COLORS = ("#60a5fa", "#3b82f6", "#2563eb", "#fbbf24", "#f59e0b", "#d97706")
 CUBE_COLOR = "#a78bfa"
-
-SCENE_DESCRIPTION = load_mjcf(SCENE_PATH)
-HAND_LINK_HALF_EXTENTS = np.asarray(
-    [
-        (body.geom.size[0], body.geom.size[0], 0.5 * body.geom.capsule_length)
-        for body in SCENE_DESCRIPTION.physical_hand_bodies
-    ]
-)
-CUBE_HALF_EXTENTS = np.asarray(SCENE_DESCRIPTION.cube.geom.size)
 
 
 def rotation_matrix(quaternion_w: np.ndarray) -> np.ndarray:
@@ -125,17 +115,16 @@ def body_values(state: dict[str, Any], body: int) -> tuple[np.ndarray, np.ndarra
     if body < link_count:
         position_w = state["link_positions_w"][body]
         orientation_w = state["link_orientations_w"][body]
-        half_extents = HAND_LINK_HALF_EXTENTS[body]
     else:
         position_w = state["cube_position_w"]
         orientation_w = state["cube_orientation_w"]
-        half_extents = CUBE_HALF_EXTENTS
+    half_extents = state["body_half_extents"][body]
     return CM_PER_METER * position_w, orientation_w, CM_PER_METER * half_extents
 
 
 def body_faces(state: dict[str, Any], body: int) -> list[np.ndarray]:
     position_w_cm, orientation_w, half_extents_cm = body_values(state, body)
-    if body < len(state["link_positions_w"]):
+    if state["body_shape_types"][body] == "capsule":
         return capsule_faces(position_w_cm, orientation_w, half_extents_cm)
     return box_faces(position_w_cm, orientation_w, half_extents_cm)
 
@@ -148,12 +137,22 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
     centers = np.array(
         [body_values(frame["state"], body)[0] for frame in frames for body in bodies]
     )
-    maximum_extent = max(
-        float(np.max(body_values(frame["state"], body)[2])) for frame in frames for body in bodies
-    )
+    maximum_extent = max(float(np.max(body_values(first_state, body)[2])) for body in bodies)
     lower = centers.min(axis=0) - maximum_extent - 3.0
     upper = centers.max(axis=0) + maximum_extent + 3.0
-    lower[2] = min(lower[2], 0.0)
+    # Project a rectangle onto the configured plane, including tilted ground.
+    normal = np.asarray(first_state["ground_normal"], dtype=np.float64)
+    normal_length = np.linalg.norm(normal)
+    normal /= normal_length
+    offset_cm = CM_PER_METER * first_state["ground_offset"] / normal_length
+    plane_axis = int(np.argmax(np.abs(normal)))
+    u, v = [axis for axis in range(3) if axis != plane_axis]
+    ground = np.zeros((4, 3))
+    ground[:, u] = [lower[u], upper[u], upper[u], lower[u]]
+    ground[:, v] = [lower[v], lower[v], upper[v], upper[v]]
+    ground[:, plane_axis] = (offset_cm - ground @ normal) / normal[plane_axis]
+    lower = np.minimum(lower, ground.min(axis=0))
+    upper = np.maximum(upper, ground.max(axis=0))
     initial_cube_position_w_cm = body_values(first_state, link_count)[0]
 
     figure = plt.figure(figsize=(10, 8))
@@ -169,14 +168,7 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
     axes.view_init(elev=18, azim=-90)
     axes.add_collection3d(
         Poly3DCollection(
-            [
-                [
-                    [lower[0], lower[1], 0.0],
-                    [upper[0], lower[1], 0.0],
-                    [upper[0], upper[1], 0.0],
-                    [lower[0], upper[1], 0.0],
-                ]
-            ],
+            [ground],
             facecolor="#d1d5db",
             edgecolor="#6b7280",
             alpha=0.45,
@@ -198,9 +190,8 @@ def visualize(frames: Sequence[dict[str, Any]], title: str, playback_speed: floa
     def update(frame_index: int):
         frame = frames[frame_index]
         state = frame["state"]
-        for artist, body, color in zip(artists, bodies, colors):
+        for artist, body in zip(artists, bodies):
             artist.set_verts(body_faces(state, body))
-            artist.set_facecolor(color)
 
         joint_values = ", ".join(
             f"{np.degrees(float(value)):.1f}" for value in state["joint_positions"]
@@ -258,28 +249,31 @@ def load_policy(
     return environment, agent, observation, reset_seed
 
 
-def frame(time: float, state: dict[str, Any], info: dict | None = None) -> dict[str, Any]:
-    info = info or {}
+def frame(time: float, state: dict[str, Any], info: dict) -> dict[str, Any]:
     return {
         "time": time,
         "state": state,
-        "reward": float(info.get("reward", 0.0)),
-        "episode_return": float(info.get("episode_return", 0.0)),
-        "is_success": bool(info.get("is_success", False)),
-        "failure_reason": info.get("failure_reason", "none"),
+        "reward": float(info["reward"]),
+        "episode_return": float(info["episode_return"]),
+        "is_success": bool(info["is_success"]),
+        "failure_reason": info["failure_reason"],
     }
 
 
-def capture_state(environment: NanoPinchLiftEnv) -> dict[str, np.ndarray]:
+def capture_state(environment: NanoPinchLiftEnv) -> dict[str, Any]:
     link_poses = [
-        environment.hand.link_pose(link_id) for link_id in environment.scene.hand_physical_link_ids
+        environment.sim.link_pose(link_id) for link_id in environment.scene.hand_physical_link_ids
     ]
     return {
-        "joint_positions": environment.hand.joint_positions,
+        "body_half_extents": environment.scene.body_half_extents,
+        "body_shape_types": environment.scene.body_shape_types,
+        "ground_normal": environment.scene.ground_normal,
+        "ground_offset": environment.scene.ground_offset,
+        "joint_positions": environment.sim.joint_positions,
         "link_positions_w": np.asarray([pose[0] for pose in link_poses], dtype=np.float32),
         "link_orientations_w": np.asarray([pose[1] for pose in link_poses], dtype=np.float32),
-        "cube_position_w": environment.cube.position,
-        "cube_orientation_w": environment.cube.orientation,
+        "cube_position_w": environment.sim.rigid_body_position,
+        "cube_orientation_w": environment.sim.rigid_body_orientation,
     }
 
 
@@ -289,10 +283,15 @@ def record_episode(
     environment, agent, observation, reset_seed = load_policy(
         checkpoint_path, seed, contact_response_mode
     )
-    frames = [frame(0.0, capture_state(environment))]
+    initial_info = {
+        "reward": 0.0,
+        "episode_return": 0.0,
+        "is_success": False,
+        "failure_reason": "none",
+    }
+    frames = [frame(0.0, capture_state(environment), initial_info)]
     episode_return = 0.0
     maximum_lift = 0.0
-    is_success = False
 
     while True:
         with torch.no_grad():
@@ -300,7 +299,6 @@ def record_episode(
         observation, reward, terminated, truncated, info = environment.step(command)
         episode_return += reward
         maximum_lift = max(maximum_lift, info["lift_height"])
-        is_success = is_success or info["is_success"]
         info["reward"] = reward
         info["episode_return"] = episode_return
         frames.append(frame(info["step"] * environment.dt, capture_state(environment), info))
@@ -312,7 +310,7 @@ def record_episode(
         "steps": info["step"],
         "episode_return": episode_return,
         "maximum_lift": maximum_lift,
-        "is_success": is_success,
+        "is_success": info["is_success"],
         "failure_reason": info["failure_reason"],
     }
     return frames, summary

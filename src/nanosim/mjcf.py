@@ -19,7 +19,6 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
@@ -107,10 +106,6 @@ class SceneDescription:
         return {body.geom.name: body for body in self.bodies if body.geom is not None}
 
     @property
-    def actuator_by_joint(self) -> dict[str, ActuatorDescription]:
-        return {actuator.joint: actuator for actuator in self.actuators}
-
-    @property
     def hand_joint_names(self) -> tuple[str, ...]:
         return tuple(body.joint.name for body in self.bodies if body.joint.type == "hinge")
 
@@ -123,27 +118,6 @@ class SceneDescription:
     @property
     def cube(self) -> BodyDescription:
         return self.body_by_name["cube"]
-
-
-@dataclass(frozen=True)
-class NanophysxBuildOptions:
-    articulation_cfm_scale: float
-    dynamic_friction: float
-    restitution: float
-    friction_combine_mode: Any
-    restitution_combine_mode: Any
-    maximum_contact_impulse: float
-    joint_static_friction: float
-    joint_dynamic_friction: float
-    joint_viscous_friction: float
-    maximum_joint_velocity: float
-
-
-@dataclass
-class NanophysxBuildResult:
-    simulation: Any
-    link_ids: dict[str, int]
-    physical_link_ids: dict[str, int]
 
 
 def _check_attributes(element: ET.Element, allowed: set[str]) -> None:
@@ -417,7 +391,9 @@ def _validate_scene(scene: SceneDescription) -> None:
     )
     names = [body.name for body in scene.bodies]
     joint_names = [body.joint.name for body in scene.bodies]
-    geom_names = list(scene.geom_by_name)
+    geom_names = [scene.ground.name] + [
+        body.geom.name for body in scene.bodies if body.geom is not None
+    ]
     actuator_names = [actuator.name for actuator in scene.actuators]
     for label, values in (
         ("body", names),
@@ -564,107 +540,3 @@ def _load_mjcf(resolved_path: str) -> SceneDescription:
 
 def load_mjcf(path: str | Path) -> SceneDescription:
     return _load_mjcf(str(Path(path).resolve()))
-
-
-def _array(values: tuple[float, ...], dtype: type[np.floating]) -> np.ndarray:
-    return np.asarray(values, dtype=dtype)
-
-
-def _nanophysx_body_properties(
-    geom: GeomDescription, contact: ContactDescription, ns: Any, options: Any
-):
-    if geom.type == "box":
-        properties = ns.make_box_body_properties(geom.mass, _array(geom.size, np.float32))
-    else:
-        properties = ns.make_capsule_body_properties(geom.mass, geom.size[1], geom.size[0])
-    # For the fixed zero-gap scene, MJCF margin maps to contact offset and -gap maps to rest offset.
-    properties.contact_offset = contact.margin
-    properties.rest_offset = -contact.gap
-    properties.material.static_friction = contact.friction
-    properties.material.dynamic_friction = options.dynamic_friction
-    properties.material.restitution = options.restitution
-    properties.material.friction_combine_mode = options.friction_combine_mode
-    properties.material.restitution_combine_mode = options.restitution_combine_mode
-    properties.max_contact_impulse = options.maximum_contact_impulse
-    return properties
-
-
-def build_nanophysx_scene(
-    scene: SceneDescription,
-    ns: Any,
-    settings: Any,
-    options: NanophysxBuildOptions,
-) -> NanophysxBuildResult:
-    settings.physics_dt = scene.timestep
-    settings.gravity = _array(scene.gravity, np.float32)
-    settings.ground_normal = np.asarray((0.0, 0.0, 1.0), dtype=np.float32)
-    settings.ground_offset = 0.0
-    settings.ground_material.static_friction = scene.contact.friction
-    settings.ground_material.dynamic_friction = options.dynamic_friction
-    settings.ground_material.restitution = options.restitution
-    settings.ground_material.friction_combine_mode = options.friction_combine_mode
-    settings.ground_material.restitution_combine_mode = options.restitution_combine_mode
-
-    articulation = ns.Articulation()
-    articulation.cfm_scale = options.articulation_cfm_scale
-    link_ids: dict[str, int] = {}
-    actuator_by_joint = scene.actuator_by_joint
-    for body in scene.bodies:
-        if body.joint.type != "hinge":
-            continue
-        parent_link = -1 if body.parent is None else link_ids[body.parent]
-        p_pc = _array(body.position, np.float32)
-        p_cj = _array(body.joint.position, np.float32)
-        parent_to_joint = p_pc + p_cj
-        joint = ns.make_revolute_joint(_array(body.joint.axis, np.float32), parent_to_joint, -p_cj)
-        actuator = actuator_by_joint[body.joint.name]
-        joint.limit_lower, joint.limit_upper = body.joint.range
-        joint.kp = actuator.gain
-        joint.kd = -actuator.bias[2]
-        joint.drive_max_force = actuator.force_range[1]
-        joint.max_joint_velocity = options.maximum_joint_velocity
-        joint.static_friction_effort = options.joint_static_friction
-        joint.dynamic_friction_effort = options.joint_dynamic_friction
-        joint.viscous_friction_coefficient = options.joint_viscous_friction
-        joint.armature = body.joint.armature
-        joint.limits_enabled = True
-        joint.motor_enabled = True
-        if body.geom is None:
-            link_id = articulation.add_virtual_link(parent_link, joint)
-        else:
-            properties = _nanophysx_body_properties(body.geom, scene.contact, ns, options)
-            link_id = articulation.add_link(parent_link, properties, joint)
-        link_ids[body.name] = link_id
-
-    body_by_geom = scene.body_by_geom
-    self_collision_count = 0
-    for geom_a, geom_b in scene.collision_pairs:
-        body_a = body_by_geom.get(geom_a)
-        body_b = body_by_geom.get(geom_b)
-        if body_a is None or body_b is None or "cube" in {body_a.name, body_b.name}:
-            continue
-        articulation.add_self_collision_pair(link_ids[body_a.name], link_ids[body_b.name])
-        self_collision_count += 1
-    if self_collision_count != 9:
-        raise ValueError("nanophysx scene needs nine hand self-collision pairs")
-
-    zero = np.zeros(len(scene.hand_joint_names), dtype=np.float32)
-    articulation.set_base_pose(
-        _array(scene.hand_base_position, np.float32),
-        np.asarray((1.0, 0.0, 0.0, 0.0), dtype=np.float32),
-    )
-    articulation.set_joint_state(zero, zero)
-    articulation.set_joint_position_targets(zero)
-
-    cube = scene.cube
-    cube_properties = _nanophysx_body_properties(cube.geom, scene.contact, ns, options)
-    rigid_body = ns.RigidBody(cube_properties)
-    rigid_body.set_state(
-        _array(cube.position, np.float32),
-        _array(cube.orientation, np.float32),
-        np.zeros(3, dtype=np.float32),
-        np.zeros(3, dtype=np.float32),
-    )
-    simulation = ns.Simulation(articulation, rigid_body, settings)
-    physical_link_ids = {body.name: link_ids[body.name] for body in scene.physical_hand_bodies}
-    return NanophysxBuildResult(simulation, link_ids, physical_link_ids)

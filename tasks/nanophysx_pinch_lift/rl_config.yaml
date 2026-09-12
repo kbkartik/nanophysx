@@ -18,12 +18,192 @@ training:
   anneal_learning_rate: true
 
 environment:
-  solver: tgs
+  solver: pgs
   contact_response_mode: k_matrix
-  pgs_position_iterations: 50
-  pgs_velocity_iterations: 1
-  tgs_position_iterations: 24
-  tgs_velocity_iterations: 1
+  # Timestep, solver tuning and shared numerical safeguards.
+  solver_settings:
+    physics_dt: 0.002
+    cfm_scale: 0.025
+    pgs_position_iterations: 24
+    pgs_velocity_iterations: 1
+    pgs_contact_baumgarte: 0.4
+    pgs_contact_penetration_slop: 0.001
+    pgs_restitution_velocity_threshold: 2.0
+    pgs_maximum_depenetration_velocity: 3.0
+    pgs_joint_limit_erp: 0.8
+    tgs_position_iterations: 24
+    tgs_velocity_iterations: 1
+    tgs_restitution_velocity_threshold: 2.0
+    tgs_maximum_depenetration_velocity: 3.0
+    tgs_bias_coefficient_scale: 2.0
+    tgs_maximum_contact_scale: 0.8
+    warm_start_factor: 0.0
+    friction_anchor_bias_factor: 1.0
+    tangent_fallback_axis_threshold: 0.9
+    min_tangent_squared_norm: 0.0001
+    min_effective_inverse_mass: 1.0e-08
+    min_joint_constraint_response: 1.0e-08
+    min_joint_inertia: 1.0e-06
+    min_normalized_vector_squared_norm: 1.0e-18
+    min_matrix_determinant: 1.0e-12
+  # Contact matching and collision search.
+  collision:
+    match_distance: 0.0005
+    breaking_threshold: 0.0005
+    min_normal_dot: 0.95
+    min_friction_patch_normal_dot: 0.999
+    max_points_per_manifold: 4
+    # Tolerance for comparing friction coefficients.
+    friction_patch_position_epsilon: 1.0e-05
+    friction_anchor_reuse_scale: 4.0
+    friction_anchor_duplicate_distance_squared: 1.0e-08
+    convex_distance_tolerance: 1.0e-06
+    convex_face_tolerance: 1.0e-05
+    gjk_max_iterations: 32
+    epa_max_iterations: 64
+    feature_perpendicular_threshold: 0.14
+    feature_aligned_threshold: 0.99
+    basis_reference_axis_threshold: 0.7
+    segment_parallel_threshold: 0.999
+    capsule_parallel_threshold: 0.9998
+  # Physical inputs for nanophysx. XML supplies names and connections.
+  # Lengths are meters, masses kg, angles radians, quaternions [w, x, y, z].
+  model:
+    gravity: [0.0, 0.0, -9.81]
+    rigid_body_momentum_damping_rate: 0.1
+    base_position: [0.0, 0.0, 0.117]
+    base_orientation: [1.0, 0.0, 0.0, 0.0]
+    # Ground plane: dot(ground_normal, position) = ground_offset.
+    ground_normal: [0.0, 0.0, 1.0]
+    ground_offset: 0.0
+    ground_material: default
+    materials:
+      default:
+        static_friction: 0.6
+        dynamic_friction: 0.45
+        restitution: 0.3
+        friction_combine_mode: average
+        restitution_combine_mode: average
+    # Shared inputs; a named body can override any of them below.
+    body_defaults:
+      material: default
+      contact_offset: 0.00025
+      rest_offset: -0.0
+      max_contact_impulse: 5.0
+    # Capsule total length is 2 * (half_length + radius).
+    bodies:
+      index_proximal:
+        type: capsule
+        mass: 0.18
+        half_length: 0.018000001
+        radius: 0.0045
+      index_middle:
+        type: capsule
+        mass: 0.15
+        half_length: 0.0085
+        radius: 0.004
+      index_distal:
+        type: capsule
+        mass: 0.12
+        half_length: 0.009
+        radius: 0.0035
+      thumb_metacarpal:
+        type: capsule
+        mass: 0.22
+        half_length: 0.017
+        radius: 0.0055
+      thumb_proximal:
+        type: capsule
+        mass: 0.19
+        half_length: 0.015
+        radius: 0.005
+      thumb_distal:
+        type: capsule
+        mass: 0.19
+        half_length: 0.0105
+        radius: 0.0045
+      cube:
+        type: box
+        mass: 0.05
+        half_extents: [0.0125, 0.0125, 0.0125]
+    # Shared inputs; a named joint can override any of them below.
+    joint_defaults:
+      rest_rotation_parent_to_child: [1.0, 0.0, 0.0, 0.0]
+      dof_locked: false
+      kp: 30.0
+      kd: 2.5
+      drive_max_force: 2.0
+      max_joint_velocity: 12.0
+      static_friction_effort: 0.01
+      dynamic_friction_effort: 0.008
+      viscous_friction_coefficient: 0.001
+      armature: 1.0e-05
+    joints:
+      index_mcp_abduction:
+        axis: [1.0, 0.0, 0.0]
+        parent_com_to_joint: [-0.02, 0.0, -0.020000001]
+        joint_to_child_com: [-0.0, -0.0, -0.0]
+        limit_lower: -0.17453292519943295
+        limit_upper: 0.17453292519943295
+      index_mcp_flexion:
+        axis: [0.0, -1.0, 0.0]
+        parent_com_to_joint: [0.0, 0.0, 0.0]
+        joint_to_child_com: [-0.0, -0.0, -0.0225]
+        limit_lower: -0.17453292519943295
+        limit_upper: 0.20943951023931956
+      index_pip_flexion:
+        axis: [0.0, -1.0, 0.0]
+        parent_com_to_joint: [0.0, 0.0, -0.0225]
+        joint_to_child_com: [-0.0, -0.0, -0.0125]
+        limit_lower: 0.0
+        limit_upper: 0.24434609527920614
+      index_dip_flexion:
+        axis: [0.0, -1.0, 0.0]
+        parent_com_to_joint: [0.0, 0.0, -0.0125]
+        joint_to_child_com: [-0.0, -0.0, -0.0125]
+        limit_lower: 0.0
+        limit_upper: 0.2617993877991494
+      thumb_cmc_opposition:
+        axis: [1.0, 0.0, 0.0]
+        parent_com_to_joint: [0.02, 0.0, 0.0]
+        joint_to_child_com: [-0.0, -0.0, -0.0]
+        limit_lower: -0.15707963267948966
+        limit_upper: 0.15707963267948966
+      thumb_cmc_flexion:
+        axis: [0.0, -1.0, 0.0]
+        parent_com_to_joint: [0.0, 0.0, 0.0]
+        joint_to_child_com: [-0.0, -0.0, -0.0225]
+        limit_lower: -0.3141592653589793
+        limit_upper: 0.17453292519943295
+      thumb_mcp_flexion:
+        axis: [0.0, -1.0, 0.0]
+        parent_com_to_joint: [0.0, 0.0, -0.0225]
+        joint_to_child_com: [-0.0, -0.0, -0.02]
+        limit_lower: -0.17453292519943295
+        limit_upper: 0.05235987755982989
+      thumb_ip_flexion:
+        axis: [0.0, -1.0, 0.0]
+        parent_com_to_joint: [0.0, 0.0, -0.02]
+        joint_to_child_com: [-0.0, -0.0, -0.015]
+        limit_lower: -0.3490658503988659
+        limit_upper: 0.4363323129985824
+  # Used both when constructing the simulation and when resetting an episode.
+  initial_state:
+    # Joint positions and targets are radians; velocities are radians per second.
+    joint_defaults:
+      position: 0.0
+      velocity: 0.0
+      target_position: 0.0
+      target_velocity: 0.0
+    # Override any shared value by joint name. Locked joints must have zero velocity.
+    joints: {}
+    rigid_body:
+      # World position in meters; orientation is [w, x, y, z], body to world.
+      position: [0.0, 0.0, 0.0125]
+      orientation: [1.0, 0.0, 0.0, 0.0]
+      # World velocities, in meters per second and radians per second.
+      linear_velocity: [0.0, 0.0, 0.0]
+      angular_velocity: [0.0, 0.0, 0.0]
   decimation: 10
   residual_action_coefficient: 0.1
   episode_length_steps: 500
@@ -38,6 +218,8 @@ environment:
   workspace_radius: 0.15
   minimum_cube_center_height: 0.0
   observation_position_bound: 0.5
+  # Policy scaling is independent of the joint velocity limits.
+  observation_joint_velocity_bound: 12.0
   observation_linear_velocity_bound: 20.0
   observation_angular_velocity_bound: 1000.0
   reward_contact_pinch: 2.0
@@ -49,3 +231,26 @@ environment:
   # Awarded once, when the success lift height is first reached during an episode.
   reward_success_bonus: 10.0
   reward_failure_penalty: 5.0
+
+test:
+  solvers: [pgs, tgs]
+  thumb_open_steps: 10
+  index_push_steps: 30
+  required_cube_displacement: 0.0005
+  required_contact_pinch: 0.9
+  thumb_open:
+    thumb_cmc_flexion: 1.0
+    thumb_mcp_flexion: 1.0
+    thumb_ip_flexion: 1.0
+  index_push:
+    index_mcp_flexion: 1.0
+    index_pip_flexion: 1.0
+    index_dip_flexion: 1.0
+  pinch_lift:
+    index_mcp_abduction: -0.5
+    index_mcp_flexion: 0.75
+    index_pip_flexion: 0.75
+    index_dip_flexion: 0.5
+    thumb_cmc_opposition: 0.5
+    thumb_mcp_flexion: -0.5
+    thumb_ip_flexion: -1.0

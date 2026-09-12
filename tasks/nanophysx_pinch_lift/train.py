@@ -8,11 +8,13 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 from parallel_env import ParallelEnv
-from pinch_lift_env import CONTACT_RESPONSE_MODES, load_rl_config
+from pinch_lift_env import load_rl_config
 from policy import Agent
 from torch import nn, optim
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import trange
+
+from nanosim.model import CONTACT_RESPONSE_MODES
 
 ROOT = Path(__file__).resolve().parents[2]
 

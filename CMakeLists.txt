@@ -12,7 +12,7 @@ find_package(pybind11 CONFIG REQUIRED)
 
 include(CTest)
 
-pybind11_add_module(_nanosim MODULE src/bindings/nanosim_bindings.cpp)
+pybind11_add_module(_nanosim MODULE src/bindings/nanophysx_bindings.cpp)
 target_include_directories(_nanosim PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/nanophysx")
 target_link_libraries(_nanosim PRIVATE Eigen3::Eigen)
 target_compile_features(_nanosim PRIVATE cxx_std_17)
