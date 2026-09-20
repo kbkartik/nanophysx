@@ -1,6 +1,8 @@
+"""PPO networks, rollout collection, advantage calculation, and optimization."""
+
 import numpy as np
 import torch
-from torch import nn
+from torch import nn, optim
 from torch.distributions.normal import Normal
 
 
@@ -62,3 +64,153 @@ class Agent(nn.Module):
             entropy_sample = distribution.rsample()
             entropy = -self.squashed_log_probability(distribution, entropy_sample)
         return action, log_probability, entropy, self.critic(observation)
+
+
+def bootstrap_truncations(agent, reward, truncation, final_observation, gamma, device):
+    indices = np.flatnonzero(truncation)
+    if indices.size:
+        with torch.no_grad():
+            observations = torch.from_numpy(final_observation[indices]).to(device)
+            final_values = agent.value(observations).flatten().cpu().numpy()
+        reward[indices] += gamma * final_values
+
+
+class PPO:
+    """Own rollout state, timeout bootstrapping, advantages, and clipped PPO updates."""
+
+    def __init__(self, observation_size, action_size, config):
+        self.config = config
+        self.device = torch.device(config.device)
+        self.observation_size = observation_size
+        self.action_size = action_size
+        self.batch_size = config.rollout_steps * config.num_envs
+        self.agent = Agent(observation_size, action_size).to(self.device)
+        self.optimizer = optim.Adam(self.agent.parameters(), lr=config.learning_rate, eps=1.0e-5)
+        with torch.no_grad():
+            self.agent.actor_log_standard_deviation.fill_(config.initial_log_std)
+        shape = (config.rollout_steps, config.num_envs)
+        self.observations = torch.zeros((*shape, observation_size), device=self.device)
+        self.actions = torch.zeros((*shape, action_size), device=self.device)
+        self.log_probabilities = torch.zeros(shape, device=self.device)
+        self.rewards = torch.zeros(shape, device=self.device)
+        self.dones = torch.zeros(shape, device=self.device)
+        self.values = torch.zeros(shape, device=self.device)
+
+    def reset(self, observations):
+        self.next_observation = torch.from_numpy(observations).to(self.device)
+        self.next_done = torch.zeros(self.config.num_envs, device=self.device)
+
+    def collect_rollout(self, environments, iteration):
+        """Collect on-policy transitions and yield step info for external logging."""
+        config = self.config
+        if config.anneal_learning_rate:
+            fraction = 1.0 - (iteration - 1.0) / config.ppo_updates
+            self.optimizer.param_groups[0]["lr"] = fraction * config.learning_rate
+
+        for step in range(config.rollout_steps):
+            self.observations[step] = self.next_observation
+            self.dones[step] = self.next_done
+            with torch.no_grad():
+                action, log_probability, _, value = self.agent.action_and_value(
+                    self.next_observation
+                )
+            self.actions[step] = action
+            self.log_probabilities[step] = log_probability
+            self.values[step] = value.flatten()
+
+            next_observation_array, reward, termination, truncation, info = environments.step(
+                action.cpu().numpy()
+            )
+            bootstrap_truncations(
+                self.agent,
+                reward,
+                truncation,
+                info["final_observation"],
+                config.gamma,
+                self.device,
+            )
+            self.rewards[step] = torch.from_numpy(reward).to(self.device)
+            self.next_done = (
+                torch.from_numpy(np.logical_or(termination, truncation)).float().to(self.device)
+            )
+            self.next_observation = torch.from_numpy(next_observation_array).to(self.device)
+            yield info
+
+    def update(self):
+        """Compute GAE and apply the PPO minibatch updates."""
+        config = self.config
+        with torch.no_grad():
+            next_value = self.agent.value(self.next_observation).reshape(1, -1)
+            advantages = torch.zeros_like(self.rewards)
+            last_advantage = torch.zeros(config.num_envs, device=self.device)
+            for step in reversed(range(config.rollout_steps)):
+                if step == config.rollout_steps - 1:
+                    next_not_terminal = 1.0 - self.next_done
+                    following_value = next_value
+                else:
+                    next_not_terminal = 1.0 - self.dones[step + 1]
+                    following_value = self.values[step + 1]
+                delta = (
+                    self.rewards[step]
+                    + config.gamma * following_value * next_not_terminal
+                    - self.values[step]
+                )
+                last_advantage = (
+                    delta + config.gamma * config.gae_lambda * next_not_terminal * last_advantage
+                )
+                advantages[step] = last_advantage
+            returns = advantages + self.values
+
+        batch_observations = self.observations.reshape((-1, self.observation_size))
+        batch_actions = self.actions.reshape((-1, self.action_size))
+        batch_log_probabilities = self.log_probabilities.reshape(-1)
+        batch_advantages = advantages.reshape(-1)
+        batch_returns = returns.reshape(-1)
+        batch_values = self.values.reshape(-1)
+        indices = np.arange(self.batch_size)
+
+        for _ in range(config.update_epochs):
+            np.random.shuffle(indices)
+            for start in range(0, self.batch_size, config.minibatch_size):
+                minibatch = torch.from_numpy(indices[start : start + config.minibatch_size]).to(
+                    self.device
+                )
+                _, new_log_probability, entropy, new_value = self.agent.action_and_value(
+                    batch_observations[minibatch], batch_actions[minibatch]
+                )
+                ratio = (new_log_probability - batch_log_probabilities[minibatch]).exp()
+                minibatch_advantage = batch_advantages[minibatch]
+                minibatch_advantage = (minibatch_advantage - minibatch_advantage.mean()) / (
+                    minibatch_advantage.std() + 1.0e-8
+                )
+                policy_loss = torch.max(
+                    -minibatch_advantage * ratio,
+                    -minibatch_advantage
+                    * torch.clamp(ratio, 1.0 - config.clip_coef, 1.0 + config.clip_coef),
+                ).mean()
+
+                new_value = new_value.flatten()
+                if config.clip_value_loss:
+                    value_error = (new_value - batch_returns[minibatch]).pow(2)
+                    clipped_value = batch_values[minibatch] + torch.clamp(
+                        new_value - batch_values[minibatch],
+                        -config.clip_coef,
+                        config.clip_coef,
+                    )
+                    clipped_value_error = (clipped_value - batch_returns[minibatch]).pow(2)
+                    value_loss = 0.5 * torch.max(value_error, clipped_value_error).mean()
+                else:
+                    value_loss = 0.5 * (new_value - batch_returns[minibatch]).pow(2).mean()
+                entropy_loss = entropy.mean()
+                loss = policy_loss - config.ent_coef * entropy_loss + config.vf_coef * value_loss
+
+                self.optimizer.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(self.agent.parameters(), config.max_grad_norm)
+                self.optimizer.step()
+
+        return {
+            "policy_loss": policy_loss.item(),
+            "value_loss": value_loss.item(),
+            "entropy": entropy_loss.item(),
+        }

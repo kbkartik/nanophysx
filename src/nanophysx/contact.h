@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <limits>
 
@@ -186,7 +185,6 @@ inline void buildContactConstraints(Simulation& sim) {
 			}
 		}
 	}
-	assert(contactIndex == static_cast<int>(contacts.size()));
 }
 
 inline const CachedFrictionPatch& contactConstraintPatch(const Simulation& sim, const ContactConstraint& group) {
@@ -207,8 +205,15 @@ inline float frictionAnchorNormalLimit(const ContactConstraint& group, const Cac
 }
 
 // K is temporary preparation work. Keep the existing self-contact response approximation.
-inline Mat3 contactResponseMatrix(Simulation& sim, int bodyA, int bodyB, const Vec3& pointA, const Vec3& pointB) {
-	return computeBodyEffectiveMass(sim, bodyA, pointA) + computeBodyEffectiveMass(sim, bodyB, pointB);
+inline Mat3 contactResponseMatrix(Simulation& sim,
+	int bodyA,
+	int bodyB,
+	const Vec3& pointA,
+	const Vec3& pointB,
+	std::array<Eigen::MatrixXf, 2>& jointResponse) {
+	// Save articulation point J matrices while combining the two K contributions.
+	const Mat3 responseA = computeBodyEffectiveMass(sim, bodyA, pointA, jointResponse[0]);
+	return responseA + computeBodyEffectiveMass(sim, bodyB, pointB, jointResponse[1]);
 }
 
 inline float contactImpulseResponseAlong(
@@ -224,6 +229,7 @@ inline void prepareNormalConstraints(Simulation& sim) {
 	for (ContactConstraint& group : sim.scratch.constraints.contacts) {
 		const int count = static_cast<int>(group.contactIndices.size());
 		group.normalResponse.resize(count);
+		group.normalJointResponse.resize(count);
 		group.normalImpulse.resize(count);
 		group.normalTargetVelocity.resize(count);
 		if (settings.solverType == SolverType::TGS) {
@@ -242,10 +248,16 @@ inline void prepareNormalConstraints(Simulation& sim) {
 				sim, contact.bodyA, contact.bodyB, contact.pointAWorld, contact.pointBWorld);
 			contact.normalWorld = normalizedOrZero(contact.normalWorld, sim.settings.minNormalizedVectorSquaredNorm);
 			if (settings.contactResponseMode == ContactResponseMode::KMatrix) {
-				const Mat3 matrix =
-					contactResponseMatrix(sim, contact.bodyA, contact.bodyB, contact.pointAWorld, contact.pointBWorld);
+				// Save point J and use K for the normal response.
+				const Mat3 matrix = contactResponseMatrix(sim,
+					contact.bodyA,
+					contact.bodyB,
+					contact.pointAWorld,
+					contact.pointBWorld,
+					group.normalJointResponse[i]);
 				group.normalResponse[i] = effectiveInvMassAlong(matrix, contact.normalWorld);
 			} else {
+				// Use Bk for the normal response without forming K.
 				group.normalResponse[i] = contactImpulseResponseAlong(
 					sim, contact.bodyA, contact.bodyB, contact.pointAWorld, contact.pointBWorld, contact.normalWorld);
 			}
@@ -300,8 +312,8 @@ inline void prepareFrictionConstraints(Simulation& sim) {
 		}
 		const auto bodies = contactConstraintBodies(sim, group);
 		const float support = frictionAnchorNormalLimit(group, patch);
-		const float staticLimit = std::max(0.0f, patch.muStatic * support);
-		const float dynamicLimit = std::max(0.0f, patch.muDynamic * support);
+		const float staticLimit = patch.muStatic * support;
+		const float dynamicLimit = patch.muDynamic * support;
 		const Vec3 normal = normalizedOrZero(
 			bodyWorldVector(sim, bodies[0], patch.normalLocalA), sim.settings.minNormalizedVectorSquaredNorm);
 		// Keep the repeated normalizations because their rounding affects friction.
@@ -315,10 +327,13 @@ inline void prepareFrictionConstraints(Simulation& sim) {
 			buildWorldTangents(
 				sim.settings, preparedNormal, velocity, group.frictionTangent0World[a], group.frictionTangent1World[a]);
 			if (settings.contactResponseMode == ContactResponseMode::KMatrix) {
-				const Mat3 matrix = contactResponseMatrix(sim, bodies[0], bodies[1], pointA, pointB);
+				// Save the anchor's point J and use its K for both tangent responses.
+				const Mat3 matrix =
+					contactResponseMatrix(sim, bodies[0], bodies[1], pointA, pointB, group.frictionJointResponse[a]);
 				group.frictionResponse0[a] = effectiveInvMassAlong(matrix, group.frictionTangent0World[a]);
 				group.frictionResponse1[a] = effectiveInvMassAlong(matrix, group.frictionTangent1World[a]);
 			} else {
+				// Query Bk for each tangent response without forming K.
 				group.frictionResponse0[a] = contactImpulseResponseAlong(
 					sim, bodies[0], bodies[1], pointA, pointB, group.frictionTangent0World[a]);
 				group.frictionResponse1[a] = contactImpulseResponseAlong(

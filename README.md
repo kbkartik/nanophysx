@@ -19,15 +19,14 @@ The pinch-and-lift task is a downstream example, not part of the physics engine:
 - `src/nanosim/mjcf.py` translates the fixed pinch-and-lift MJCF subset into nanophysx.
 - `src/bindings/nanophysx_bindings.cpp` implements its private native `_nanosim` module.
 - `tasks/pinch_lift_models/` contains the shared hand, cube, ground, actuator, and collision model.
-- `tasks/nanophysx_pinch_lift/pinch_lift_scene.py` wraps that model for nanophysx.
-- `tasks/nanophysx_pinch_lift/pinch_lift_env.py` owns actions, observations, rewards, resets, and termination.
+- `tasks/nanophysx_pinch_lift/pinch_lift_env.py` builds the simulation and owns actions, observations,
+  rewards, resets, and termination.
 - `tasks/nanophysx_pinch_lift/train.py` and `tasks/nanophysx_pinch_lift/visualize.py` train and replay the policy.
 
 The dependency direction is:
 
 ```text
-training -> RL environment -> backend scene wrapper -> shared MJCF
-                                             `-> nanosim/_nanosim -> nanophysx
+training -> RL environment -> shared MJCF + nanosim/_nanosim -> nanophysx
 ```
 
 The root build and `nanosim` wheel have no dependency on the pinch-and-lift task or RL code.
@@ -100,8 +99,8 @@ simulation = ns.Simulation(articulation, body, settings)
 simulation.step()
 ```
 
-`tasks/pinch_lift_models/pinch_lift.xml` composes the shared mechanical scene. The scene
-wrapper loads it through the deliberately task-scoped translator in `src/nanosim/mjcf.py`, then adds
+`tasks/pinch_lift_models/pinch_lift.xml` composes the shared mechanical scene. The task
+loads it through the deliberately task-scoped translator in `src/nanosim/mjcf.py`, then adds
 solver and contact settings before constructing the native backend objects. The
 physics engine remains independent of XML parsing and hidden task tuning.
 
@@ -118,21 +117,68 @@ The wheel contains the public `nanosim` package and its private native extension
 the pinch-and-lift scene, environment, configuration, or task dependencies. The native CMake target
 also builds without referring to `tasks`.
 
-Verify the source-tree example with:
-
-```sh
-uv run --frozen python tasks/nanophysx_pinch_lift/test.py
-```
-
-The existing evaluation loads the hand and cube from the shared MJCF model and runs the parallel,
-cube-push, and pinch-and-lift checks with both PGS and TGS.
-
 ## Train and visualize
+
+The task is to pinch the cube between the index finger and thumb, lift its center at least
+5 mm above its reset height with no upper height limit, and hold that lift with both fingertips
+contacting for 2.5 seconds, as measured at consecutive control steps. Total orientation error,
+including twist, must stay below 1 degree at each control step; a violation fails the episode. Losing lift
+or either contact resets the hold timer. Horizontal displacement from reset receives only a
+reward penalty, latched after the first 3 mm lift. Completing the continuous hold succeeds.
+In `tasks/nanophysx_pinch_lift/rl_config.yaml`, `observation` defines normalization and `action`
+defines decimation and residual scaling. `termination` groups success, failure, and timeout
+settings; termination and truncation remain distinct outputs. `reward` defines reward weights,
+the horizontal penalty activation height, and the contact-force reward scale. Joint ranges
+come from the shared XML, with task-specific overrides under `environment.model.joints`.
+Checkpoint replay uses the `rl_config.yaml` saved beside the selected checkpoint, including
+its task criteria, physics settings, and seed.
 
 ```sh
 uv run --frozen python tasks/nanophysx_pinch_lift/train.py
 uv run --frozen python tasks/nanophysx_pinch_lift/visualize.py
+uv run --frozen python tasks/nanophysx_pinch_lift/visualize.py --checkpoint runs/RUN/checkpoint.pt
 ```
+
+Without options, replay loads the most recently modified checkpoint under `runs/`, using its
+training seed and deterministic actions. The replay options are `--speed` and `--checkpoint`.
+
+The replay uses PyVista/VTK for smooth meshes, lit materials, and ground shadows. Drag to orbit,
+shift-drag to pan, and scroll to zoom. Use `--speed 1` for real-time playback. Appearance settings
+are in the `visualization` section of `tasks/nanophysx_pinch_lift/rl_config.yaml`;
+geometry and motion come from the simulator.
+The scene opens in one window. A final summary prints once per rollout before playback:
+lift, horizontal displacement, total orientation error, fingertip contacts, peak measurements,
+continuous hold duration, the XY penalty state, and success or failure. Task criteria and peaks
+are checked after each complete decimation block, independently of the shaped reward.
+Each policy action holds its joint targets for `action.decimation` physics steps.
+The control timestep is `physics_dt * decimation`: 0.02 s (50 Hz) with the default settings.
+Replay keeps its data in memory and writes no logs or reports.
+
+Training runs PPO without separate evaluation episodes and saves one checkpoint after all
+updates complete. All training settings come from the task's `rl_config.yaml`; `train.py`
+has no command-line options. Each run starts fresh; `training.run_name` optionally names its
+output directory. Run `visualize.py` afterward to check the saved deterministic
+policy, view its rollout, and print the final task metrics.
+
+`policy.py` owns the agent, rollout buffers, timeout bootstrapping, advantages, and PPO updates.
+`train.py` handles configuration, environment setup, logging, and checkpoints.
+`visualize.py` loads saved policies and replays them with their metrics.
+`pinch_lift_env.py` defines the MDP and its quaternion helpers; training and replay load their
+YAML configuration directly.
+
+Each training run creates one directory under `runs/` containing only:
+
+- `checkpoint.pt`: the final model weights, saved once when training completes.
+- `events.out.tfevents.*`: one TensorBoard file with training metrics only.
+- `rl_config.yaml`: the effective configuration used for the run.
+
+View training metrics in TensorBoard:
+
+```sh
+uv run --frozen tensorboard --logdir runs --samples_per_plugin=scalars=10000
+```
+
+Open `http://localhost:6006`. Training charts use collected transitions as Step.
 
 Set `training.ppo_updates` in `tasks/nanophysx_pinch_lift/rl_config.yaml` to choose the number of PPO
 updates. The trainer derives the total transition count as

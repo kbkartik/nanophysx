@@ -41,7 +41,6 @@ inline void updateBodyInertia(Body& body) {
 
 inline void initializeJoint(Joint& joint, const SolverSettings& settings) {
 	joint.axis = normalizedOrZero(joint.axis, settings.minNormalizedVectorSquaredNorm);
-	assert(joint.axis.squaredNorm() > 0.0f);
 	joint.restRotationParentToChild = unitQuaternion(joint.restRotationParentToChild);
 }
 
@@ -56,6 +55,9 @@ inline void updateArticulationProperties(Simulation& sim) {
 	derived_data.linkInertia.resize(count);
 	for (int i = 0; i < count; ++i) {
 		const Joint& joint = model.joints[i];
+		if (joint.parentBody != i - 1) {
+			derived_data.serialChain = false;
+		}
 		derived_data.motionSubspace[i] = makeSpatialMotion(joint.axis, cross(joint.axis, joint.jointToChildCom));
 		derived_data.constraintAxisInChild[i] = normalizedOrZero(
 			spatialMotionAngular(derived_data.motionSubspace[i]), sim.settings.minNormalizedVectorSquaredNorm);
@@ -63,9 +65,6 @@ inline void updateArticulationProperties(Simulation& sim) {
 		inertia.setZero();
 		inertia.block<3, 3>(0, 3) = model.bodies[i].mass * Mat3::Identity();
 		inertia.block<3, 3>(3, 0) = model.bodies[i].inertiaBody;
-		if (i > 0 && joint.parentBody != i - 1) {
-			derived_data.serialChain = false;
-		}
 	}
 }
 
@@ -92,39 +91,6 @@ inline void generateCandidatePairs(Model& model) {
 	for (const auto& pair : model.selfCollisionLinkPairs) {
 		model.candidatePairs.push_back(pair);
 	}
-}
-
-// Reset work while keeping collision settings and allocated storage.
-inline void clearCollisionWork(Collision& collision) {
-	collision.simplexCount = 0;
-	collision.witnessValid = false;
-	collision.featureCount = {};
-	collision.candidates.clear();
-	collision.contacts.clear();
-	collision.reducedContacts.clear();
-	collision.grouped.clear();
-	collision.pairContactIndices.clear();
-	collision.selectedContactIndices.clear();
-	for (auto& indices : collision.manifoldContactIndices) {
-		indices.clear();
-	}
-	for (auto& indices : collision.patchContactIndices) {
-		indices.clear();
-	}
-	collision.epaSeedPoint.clear();
-	collision.epaSeedPointAWorld.clear();
-	collision.epaSeedPointBWorld.clear();
-	collision.epaPoint.clear();
-	collision.epaPointAWorld.clear();
-	collision.epaPointBWorld.clear();
-	collision.epaFaceVertex.clear();
-	collision.epaFaceNormal.clear();
-	collision.epaFaceDistance.clear();
-	collision.epaHorizon.clear();
-	collision.projectedA.clear();
-	collision.projectedB.clear();
-	collision.polygon.clear();
-	collision.clippingBuffer.clear();
 }
 
 // Construct one simulation from its complete model and prepare derived values once.
@@ -156,20 +122,15 @@ inline StepStatus Simulation::reset(InitialState initialState) {
 		return StepStatus::NonFiniteState;
 	}
 	data = std::move(next);
-	clearTransientState();
-	updateArticulationKinematics(*this);
-	updateRigidBodyPose(*this);
-	return StepStatus::Ok;
-}
-
-inline void Simulation::clearTransientState() {
-	data.manifolds.clear();
-	data.contacts.clear();
-	clearCollisionWork(collision);
-	clearRigidBodyForces(data);
+	for (int i = 0; i < jointCount(model); ++i) {
+		setJointVelocity(*this, i, data.qd(i));
+	}
 	data.qdd.setZero(jointCount(model));
 	data.tau.setZero(jointCount(model));
 	scratch = ScratchData{};
+	updateArticulationKinematics(*this);
+	updateRigidBodyPose(*this);
+	return StepStatus::Ok;
 }
 
 }  // namespace nanophysx

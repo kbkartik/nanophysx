@@ -461,7 +461,7 @@ inline bool tetrahedronContainsOrigin(const SolverSettings& settings,
 	return minimumWeight >= -collision.convexFaceTolerance;
 }
 
-inline bool appendUniqueSupport(Collision& collision,
+inline void appendUniqueSupport(Collision& collision,
 	const Body& shapeA,
 	const Transform3& poseA,
 	const Body& shapeB,
@@ -471,13 +471,12 @@ inline bool appendUniqueSupport(Collision& collision,
 	const Vec3 support = convexMinkowskiSupport(shapeA, poseA, shapeB, poseB, direction, pointA, pointB);
 	for (const Vec3& vertex : collision.epaSeedPoint) {
 		if ((support - vertex).squaredNorm() <= collision.convexDistanceTolerance * collision.convexDistanceTolerance) {
-			return false;
+			return;
 		}
 	}
 	collision.epaSeedPoint.push_back(support);
 	collision.epaSeedPointAWorld.push_back(pointA);
 	collision.epaSeedPointBWorld.push_back(pointB);
-	return true;
 }
 
 inline bool selectInitialEpaTetrahedron(const SolverSettings& settings,
@@ -650,8 +649,7 @@ inline bool computeEpaPenetration(const SolverSettings& settings,
 	for (const std::array<int, 3>& indices : initialFaces) {
 		appendEpaFace(collision, indices[0], indices[1], indices[2]);
 	}
-	const int epaFaceVertexCount = collision.epaFaceVertex.size();
-	if (epaFaceVertexCount != 4) {
+	if (collision.epaFaceVertex.size() != 4) {
 		return false;
 	}
 
@@ -660,7 +658,7 @@ inline bool computeEpaPenetration(const SolverSettings& settings,
 	float closestDistance = 0.0f;
 	for (int iteration = 0; iteration < collision.epaMaxIterations; ++iteration) {
 		int closestIndex = 0;
-		for (int index = 1; index < epaFaceVertexCount; ++index) {
+		for (int index = 1; index < static_cast<int>(collision.epaFaceVertex.size()); ++index) {
 			if (collision.epaFaceDistance[index] < collision.epaFaceDistance[closestIndex]) {
 				closestIndex = index;
 			}
@@ -678,8 +676,7 @@ inline bool computeEpaPenetration(const SolverSettings& settings,
 					<= collision.convexDistanceTolerance * collision.convexDistanceTolerance;
 		}
 		if (duplicate || supportDistance - closestDistance <= collision.convexDistanceTolerance) {
-			writeEpaWitness(settings, collision, closestFace, closestNormal, closestDistance);
-			return true;
+			break;
 		}
 
 		const int newVertex = collision.epaPoint.size();
@@ -687,8 +684,7 @@ inline bool computeEpaPenetration(const SolverSettings& settings,
 		collision.epaPointAWorld.push_back(pointA);
 		collision.epaPointBWorld.push_back(pointB);
 		horizon.clear();
-		for (auto index = epaFaceVertexCount; index > 0;) {
-			--index;
+		for (int index = static_cast<int>(collision.epaFaceVertex.size()) - 1; index >= 0; --index) {
 			const auto& face = collision.epaFaceVertex[index];
 			if (dot(collision.epaFaceNormal[index], support - collision.epaPoint[face[0]])
 				<= collision.convexFaceTolerance) {
@@ -715,8 +711,7 @@ inline bool computeEpaPenetration(const SolverSettings& settings,
 			collision.epaFaceDistance.erase(collision.epaFaceDistance.begin() + index);
 		}
 		if (horizon.empty()) {
-			writeEpaWitness(settings, collision, closestFace, closestNormal, closestDistance);
-			return true;
+			break;
 		}
 		for (const std::array<int, 2>& edge : horizon) {
 			appendEpaFace(collision, edge[0], edge[1], newVertex);
@@ -765,7 +760,6 @@ inline void computeConvexWitnessWorld(const SolverSettings& settings,
 	collision.witnessSeparation -= shapeA.margin + shapeB.margin;
 	collision.witnessValid = collision.witnessNormalWorld.allFinite() && collision.witnessPointAWorld.allFinite()
 		&& collision.witnessPointBWorld.allFinite() && std::isfinite(collision.witnessSeparation);
-	return;
 }
 
 // Contact feature generation and clipping.
@@ -878,7 +872,6 @@ inline void projectedFeaturePolygon(const Collision& collision,
 	std::sort(points.begin(), points.end(), [&center](const Eigen::Vector2f& a, const Eigen::Vector2f& b) {
 		return std::atan2(a.y() - center.y(), a.x() - center.x()) < std::atan2(b.y() - center.y(), b.x() - center.x());
 	});
-	return;
 }
 
 inline void clipProjectedPolygon(Collision& collision) {

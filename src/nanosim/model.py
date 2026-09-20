@@ -37,7 +37,7 @@ def initial_state_values(joint_names, config):
 
 
 def parse_simulation(scene, config):
-    """XML provides names/connections; YAML provides the physical properties."""
+    """XML provides connections and joint ranges; YAML supplies properties and overrides."""
     values = config["model"]
     materials = values["materials"]
     physical_names = {body.name for body in scene.bodies if body.geom is not None}
@@ -57,7 +57,8 @@ def parse_simulation(scene, config):
     for body in scene.bodies:
         if body.joint.type != "hinge":
             continue
-        joint = values["joint_defaults"] | values["joints"][body.joint.name]
+        joint = dict(zip(("limit_lower", "limit_upper"), body.joint.range))
+        joint |= values["joint_defaults"] | values["joints"][body.joint.name]
         joint = array_values(
             joint,
             "axis",

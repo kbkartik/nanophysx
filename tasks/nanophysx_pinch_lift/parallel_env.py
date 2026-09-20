@@ -1,114 +1,129 @@
-from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
 
 import numpy as np
-from pinch_lift_env import REWARD_METRIC_NAMES, REWARD_TERM_NAMES, NanoPinchLiftEnv
+from pinch_lift_env import NanoPinchLiftEnv
+
+
+def run_shard(connection, config, start, count):
+    environments = [NanoPinchLiftEnv(config) for _ in range(count)]
+    environment = environments[0]
+    connection.send(
+        (
+            environment.observation_space,
+            environment.action_space,
+            tuple(environment.reward_terms),
+        )
+    )
+    observations = np.zeros((count, *environment.observation_space.shape), dtype=np.float32)
+    rewards = np.zeros(count, dtype=np.float32)
+    terminations = np.zeros(count, dtype=np.bool_)
+    truncations = np.zeros(count, dtype=np.bool_)
+    running_returns = np.zeros(count, dtype=np.float32)
+    running_lengths = np.zeros(count, dtype=np.int32)
+    info = {
+        "final_observation": np.zeros_like(observations),
+        "finished": np.zeros(count, dtype=np.bool_),
+        "episode_return": np.zeros(count, dtype=np.float32),
+        "episode_length": np.zeros(count, dtype=np.int32),
+        "is_success": np.zeros(count, dtype=np.bool_),
+        "contact_force_magnitudes": np.zeros(
+            (count, len(config["environment"]["contact_sensor_link_names"])), dtype=np.float32
+        ),
+        "reward_terms": np.zeros((count, len(environment.reward_terms)), dtype=np.float32),
+    }
+
+    while True:
+        command, payload = connection.recv()
+        if command == "close":
+            break
+        if command == "reset":
+            running_returns.fill(0.0)
+            running_lengths.fill(0)
+            for index, environment in enumerate(environments):
+                observations[index], _ = environment.reset(seed=payload + start + index)
+            connection.send(observations)
+        else:
+            for index, environment in enumerate(environments):
+                observation, reward, terminated, truncated, result = environment.step(
+                    payload[index]
+                )
+                observations[index] = observation
+                rewards[index] = reward
+                terminations[index] = terminated
+                truncations[index] = truncated
+                running_returns[index] += reward
+                running_lengths[index] += 1
+                finished = terminated or truncated
+                info["finished"][index] = finished
+                info["episode_return"][index] = running_returns[index]
+                info["episode_length"][index] = running_lengths[index]
+                for name in ("is_success", "contact_force_magnitudes"):
+                    info[name][index] = result[name]
+                info["reward_terms"][index] = list(result["reward_terms"].values())
+                if finished:
+                    # Copy terminal measurements before reset clears the environment buffers.
+                    info["final_observation"][index] = observation
+                    observations[index], _ = environment.reset()
+                    running_returns[index] = 0.0
+                    running_lengths[index] = 0
+            connection.send((observations, rewards, terminations, truncations, info))
+    connection.close()
 
 
 class ParallelEnv:
-    """Step fixed groups of environments on a small thread pool."""
+    """Run the scalar task in processes, with one decimation block per environment step."""
 
-    def __init__(self, config: dict, num_envs: int, num_workers: int) -> None:
-        self.environments = [NanoPinchLiftEnv(config) for _ in range(num_envs)]
-        self.single_observation_space = self.environments[0].observation_space
-        self.single_action_space = self.environments[0].action_space
-        observation_shape = (num_envs, *self.single_observation_space.shape)
-        action_shape = (num_envs, *self.single_action_space.shape)
-
-        self.actions = np.zeros(action_shape, dtype=np.float32)
-        self.observations = np.zeros(observation_shape, dtype=np.float32)
-        self.rewards = np.zeros(num_envs, dtype=np.float32)
-        self.terminations = np.zeros(num_envs, dtype=np.bool_)
-        self.truncations = np.zeros(num_envs, dtype=np.bool_)
-        self.final_observations = np.zeros(observation_shape, dtype=np.float32)
-        self.running_returns = np.zeros(num_envs, dtype=np.float32)
-        self.running_lengths = np.zeros(num_envs, dtype=np.int32)
-        self.finished = np.zeros(num_envs, dtype=np.bool_)
-        self.finished_returns = np.zeros(num_envs, dtype=np.float32)
-        self.finished_lengths = np.zeros(num_envs, dtype=np.int32)
-        self.finished_success = np.zeros(num_envs, dtype=np.bool_)
-        self.reward_metric_names = REWARD_METRIC_NAMES
-        self.reward_term_names = REWARD_TERM_NAMES
-        self.contact_force_metric_names = self.environments[0].contact_force_metric_names
-        self.reward_metrics = np.zeros((num_envs, len(REWARD_METRIC_NAMES)), dtype=np.float32)
-        self.reward_terms = np.zeros((num_envs, len(REWARD_TERM_NAMES)), dtype=np.float32)
-        self.contact_force_magnitudes = np.zeros(
-            (num_envs, len(self.contact_force_metric_names)), dtype=np.float32
-        )
+    def __init__(self, config, num_envs, num_workers):
+        context = multiprocessing.get_context("spawn")
         self.shards = tuple(
             (worker * num_envs // num_workers, (worker + 1) * num_envs // num_workers)
             for worker in range(num_workers)
         )
-        self.executor = ThreadPoolExecutor(max_workers=num_workers)
-
-    def reset(self, seed: int) -> np.ndarray:
-        self.running_returns.fill(0.0)
-        self.running_lengths.fill(0)
-        futures = [
-            self.executor.submit(self.reset_shard, start, stop, seed) for start, stop in self.shards
-        ]
-        for future in futures:
-            future.result()
-        return self.observations
-
-    def step(
-        self, actions: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict]:
-        actions = np.asarray(actions, dtype=np.float32)
-        if actions.shape != self.actions.shape:
-            raise ValueError(f"actions must have shape {self.actions.shape}")
-        self.actions[:] = actions
-        self.finished.fill(False)
-        futures = [
-            self.executor.submit(self.step_shard, start, stop) for start, stop in self.shards
-        ]
-        for future in futures:
-            future.result()
-        info = {
-            "final_observation": self.final_observations,
-            "finished": self.finished,
-            "episode_return": self.finished_returns,
-            "episode_length": self.finished_lengths,
-            "is_success": self.finished_success,
-            "contact_force_magnitudes": self.contact_force_magnitudes,
-            "reward_metrics": self.reward_metrics,
-            "reward_terms": self.reward_terms,
-        }
-        return (
-            self.observations,
-            self.rewards,
-            self.terminations,
-            self.truncations,
-            info,
+        self.connections = []
+        self.processes = []
+        for start, stop in self.shards:
+            parent_connection, child_connection = context.Pipe()
+            process = context.Process(
+                target=run_shard,
+                args=(child_connection, config, start, stop - start),
+                daemon=True,
+            )
+            process.start()
+            child_connection.close()
+            self.connections.append(parent_connection)
+            self.processes.append(process)
+        descriptions = [connection.recv() for connection in self.connections]
+        (
+            self.single_observation_space,
+            self.single_action_space,
+            self.reward_term_names,
+        ) = descriptions[0]
+        self.contact_force_metric_names = tuple(
+            f"{name}_magnitude" for name in config["environment"]["contact_sensor_link_names"]
         )
 
-    def close(self) -> None:
-        self.executor.shutdown(wait=True)
+    def reset(self, seed):
+        for connection in self.connections:
+            connection.send(("reset", seed))
+        return np.concatenate([connection.recv() for connection in self.connections])
 
-    def reset_shard(self, start: int, stop: int, seed: int) -> None:
-        for index in range(start, stop):
-            observation, _ = self.environments[index].reset(seed=seed + index)
-            self.observations[index] = observation
+    def step(self, actions):
+        actions = np.asarray(actions, dtype=np.float32)
+        if not np.all(np.isfinite(actions)):
+            raise ValueError("actions must contain only finite values")
+        for connection, (start, stop) in zip(self.connections, self.shards):
+            connection.send(("step", actions[start:stop]))
+        results = [connection.recv() for connection in self.connections]
+        arrays = [np.concatenate([result[index] for result in results]) for index in range(4)]
+        info = {
+            name: np.concatenate([result[4][name] for result in results]) for name in results[0][4]
+        }
+        return *arrays, info
 
-    def step_shard(self, start: int, stop: int) -> None:
-        for index in range(start, stop):
-            observation, reward, terminated, truncated, info = self.environments[index].step(
-                self.actions[index]
-            )
-            self.rewards[index] = reward
-            self.terminations[index] = terminated
-            self.truncations[index] = truncated
-            self.contact_force_magnitudes[index] = info["contact_force_magnitudes"]
-            self.reward_metrics[index] = info["reward_metrics"]
-            self.reward_terms[index] = info["reward_terms"]
-            self.running_returns[index] += reward
-            self.running_lengths[index] += 1
-            if terminated or truncated:
-                self.final_observations[index] = observation
-                self.finished[index] = True
-                self.finished_returns[index] = self.running_returns[index]
-                self.finished_lengths[index] = self.running_lengths[index]
-                self.finished_success[index] = info["is_success"]
-                observation, _ = self.environments[index].reset()
-                self.running_returns[index] = 0.0
-                self.running_lengths[index] = 0
-            self.observations[index] = observation
+    def close(self):
+        for connection in self.connections:
+            connection.send(("close", None))
+        for process in self.processes:
+            process.join()
+        for connection in self.connections:
+            connection.close()

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <cassert>
 #include <vector>
 
 #include "spatial_math.h"
@@ -70,6 +69,24 @@ inline void jointPose(const Joint& joint,
 	pose.p = parentPose.p + rotate(pose.q, parentComToChildComInChild);
 }
 
+// Propagate each ancestor joint's velocity contribution to the current link.
+inline void updateArticulationVelocityJacobians(Simulation& sim) {
+	const Model& model = sim.model;
+	DerivedData& derived_data = sim.derived_data;
+	const int count = jointCount(model);
+	derived_data.linkVelocityJacobianLocal.resize(count);
+	for (int i = 0; i < count; ++i) {
+		Eigen::MatrixXf& jacobian = derived_data.linkVelocityJacobianLocal[i];
+		jacobian.setZero(6, count);
+		jacobian.col(i) = derived_data.motionSubspace[i];
+		const int parent = model.joints[i].parentBody;
+		for (int ancestor = parent; ancestor >= 0; ancestor = model.joints[ancestor].parentBody) {
+			jacobian.col(ancestor) =
+				derived_data.parentToChildMotion[i] * derived_data.linkVelocityJacobianLocal[parent].col(ancestor);
+		}
+	}
+}
+
 inline void updateArticulationPoses(Simulation& sim) {
 	const Model& model = sim.model;
 	DerivedData& derived_data = sim.derived_data;
@@ -95,20 +112,30 @@ inline void updateArticulationPoses(Simulation& sim) {
 		derived_data.childToParentForce[i] =
 			getInverseSpatialTransformationMat(rotation, derived_data.parentComToChildComInChild[i]);
 	}
+	updateArticulationVelocityJacobians(sim);
 }
 
-inline void updateArticulationVelocities(Simulation& sim) {
+inline void linkTwistsFromJointVelocities(
+	const Simulation& sim, const Eigen::VectorXf& velocities, std::vector<SpatialVec>& twists) {
+	// Input: joint velocities or velocity changes, with current link transforms.
+	// Output: angular and linear link velocities or changes in each link's frame.
+	// Each output is the transformed parent motion plus this joint's contribution.
 	const Model& model = sim.model;
-	DerivedData& derived_data = sim.derived_data;
-	derived_data.linkTwistLocal.resize(jointCount(model));
+	const DerivedData& derived_data = sim.derived_data;
+	twists.resize(jointCount(model));
 	for (int i = 0; i < jointCount(model); ++i) {
 		const int parent = model.joints[i].parentBody;
 		SpatialVec parentVelocityInChild = SpatialVec::Zero();
 		if (parent >= 0) {
-			parentVelocityInChild = derived_data.parentToChildMotion[i] * derived_data.linkTwistLocal[parent];
+			parentVelocityInChild = derived_data.parentToChildMotion[i] * twists[parent];
 		}
-		derived_data.linkTwistLocal[i] = parentVelocityInChild + sim.data.qd(i) * derived_data.motionSubspace[i];
+		twists[i] = parentVelocityInChild + velocities(i) * derived_data.motionSubspace[i];
 	}
+}
+
+inline void updateArticulationVelocities(Simulation& sim) {
+	// Input: actual joint velocities qd. Output: cached link velocities linkTwistLocal.
+	linkTwistsFromJointVelocities(sim, sim.data.qd, sim.derived_data.linkTwistLocal);
 }
 
 inline void updateArticulationKinematics(Simulation& sim) {
@@ -122,10 +149,6 @@ inline int activeDofCount(const Simulation& sim) {
 		count += joint.dofLocked ? 0 : 1;
 	}
 	return count;
-}
-
-inline const Transform3& linkPose(const Simulation& sim, int linkId) {
-	return sim.derived_data.linkPoseWorld[linkId];
 }
 
 // Prepare scalar joint factors once at the starting pose.
@@ -207,10 +230,10 @@ inline void forwardDynamicsABA(Simulation& sim) {
 		if (joint.parentBody >= 0) {
 			parentAcceleration = derived_data.parentToChildMotion[i] * scratch.linkAcceleration[joint.parentBody];
 		}
-		const SpatialVec inertiaAcceleration = scratch.articulatedInertia[i] * parentAcceleration;
 		float rhs = scratch.jointForce(i);
 		if (!joint.dofLocked) {
-			rhs -= spatialDotProduct(spatialTranspose(derived_data.motionSubspace[i]), inertiaAcceleration);
+			// Spatial transpose swaps force and torque blocks to pair with angular and linear motion.
+			rhs -= spatialDotProduct(spatialTranspose(scratch.projectedInertia[i]), parentAcceleration);
 		}
 		const float acceleration = scratch.inverseJointInertia[i] * rhs;
 		setJointAcceleration(sim, i, acceleration);
@@ -243,51 +266,59 @@ inline Eigen::VectorXf computeGravityCompensationForces(const Simulation& sim, c
 	return forces;
 }
 
-// Reuse the response arrays for each impulse. Path recovery leaves other branches zero.
+// Reuse the link and joint response arrays for each impulse.
 inline void articulationImpulseResponseLocal(Simulation& sim, int linkId, const SpatialVec& impulseInLink) {
 	const Model& model = sim.model;
 	const DerivedData& derived_data = sim.derived_data;
 	Dynamics& scratch = sim.scratch.dynamics;
 	const int count = jointCount(model);
-	assert(linkId >= 0 && linkId < count);
-	assert(static_cast<int>(scratch.articulatedInertia.size()) == count);
 	scratch.impulseArticulated.assign(count, SpatialVec::Zero());
 	scratch.impulseArticulated[linkId] = -impulseInLink;
-	for (int i = linkId; model.joints[i].parentBody >= 0; i = model.joints[i].parentBody) {
-		const SpatialVec projectedImpulse = scratch.jointProjection[i] * scratch.impulseArticulated[i];
-		scratch.impulseArticulated[model.joints[i].parentBody] = derived_data.childToParentForce[i] * projectedImpulse;
-	}
-	scratch.impulseRecoveryOrder.clear();
-	if (!derived_data.serialChain) {
-		for (int i = 0; i < count; ++i) {
-			scratch.impulseRecoveryOrder.push_back(i);
+	// Serial chains step through adjacent links; trees follow the parent map.
+	for (int i = linkId; i >= 0;) {
+		const int parent = derived_data.serialChain ? i - 1 : model.joints[i].parentBody;
+		if (parent < 0) {
+			break;
 		}
-	} else {
-		for (int i = linkId; i >= 0; i = model.joints[i].parentBody) {
-			scratch.impulseRecoveryOrder.push_back(i);
-		}
-		std::reverse(scratch.impulseRecoveryOrder.begin(), scratch.impulseRecoveryOrder.end());
+		const float jointImpulse =
+			spatialDotProduct(spatialTranspose(derived_data.motionSubspace[i]), scratch.impulseArticulated[i]);
+		const SpatialVec projectedImpulse = scratch.impulseArticulated[i]
+			- scratch.projectedInertia[i] * (scratch.inverseJointInertia[i] * jointImpulse);
+		scratch.impulseArticulated[parent] = derived_data.childToParentForce[i] * projectedImpulse;
+		i = parent;
 	}
 	scratch.impulseLinkDeltaVelocities.assign(count, SpatialVec::Zero());
 	scratch.impulseJointDeltaVelocity.setZero(count);
-	for (int i : scratch.impulseRecoveryOrder) {
+	// Serial recovery stops at the queried link; downstream J rows stay zero. Trees recover all joints.
+	const int recoveryCount = derived_data.serialChain ? linkId + 1 : count;
+	for (int i = 0; i < recoveryCount; ++i) {
 		const Joint& joint = model.joints[i];
+		const int parent = derived_data.serialChain ? i - 1 : joint.parentBody;
 		SpatialVec parentDeltaVelocity = SpatialVec::Zero();
-		if (joint.parentBody >= 0) {
-			parentDeltaVelocity =
-				derived_data.parentToChildMotion[i] * scratch.impulseLinkDeltaVelocities[joint.parentBody];
+		if (parent >= 0) {
+			parentDeltaVelocity = derived_data.parentToChildMotion[i] * scratch.impulseLinkDeltaVelocities[parent];
 		}
-		const SpatialVec projectedImpulse =
-			scratch.articulatedInertia[i] * parentDeltaVelocity + scratch.impulseArticulated[i];
 		float numerator = 0.0f;
 		if (!joint.dofLocked) {
-			numerator = -spatialDotProduct(spatialTranspose(derived_data.motionSubspace[i]), projectedImpulse);
+			numerator =
+				-spatialDotProduct(spatialTranspose(derived_data.motionSubspace[i]), scratch.impulseArticulated[i])
+				- spatialDotProduct(spatialTranspose(scratch.projectedInertia[i]), parentDeltaVelocity);
 		}
 		const float deltaVelocity = scratch.inverseJointInertia[i] * numerator;
 		scratch.impulseJointDeltaVelocity(i) = deltaVelocity;
 		const SpatialVec jointDeltaVelocity = derived_data.motionSubspace[i] * deltaVelocity;
 		scratch.impulseLinkDeltaVelocities[i] = parentDeltaVelocity + jointDeltaVelocity;
 	}
+}
+
+inline SpatialVec cachedImpulseResponseLocal(const Simulation& sim, int linkId, const SpatialVec& impulseInLink) {
+	const std::vector<SpatialMat>& responses = sim.scratch.dynamics.impulseResponseBasis;
+	// Multiply Bk by the local spatial impulse, preserving column accumulation order.
+	SpatialVec response = SpatialVec::Zero();
+	for (int axis = 0; axis < 6; ++axis) {
+		response += responses[linkId].col(axis) * impulseInLink(axis);
+	}
+	return response;
 }
 
 inline void updateArticulationLinkCfm(Simulation& sim) {
@@ -301,44 +332,47 @@ inline void updateArticulationLinkCfm(Simulation& sim) {
 			Vec3 impulseWorld = Vec3::Zero();
 			impulseWorld(axis) = 1.0f;
 			const SpatialVec impulseInLink = makeSpatialForce(rotate(worldToLink, impulseWorld), Vec3::Zero());
-			articulationImpulseResponseLocal(sim, i, impulseInLink);
-			const Vec3 response = rotate(pose.q, spatialMotionLinear(scratch.impulseLinkDeltaVelocities[i]));
+			SpatialVec deltaVelocity;
+			if (sim.settings.contactResponseMode == ContactResponseMode::KMatrix) {
+				articulationImpulseResponseLocal(sim, i, impulseInLink);
+				deltaVelocity = scratch.impulseLinkDeltaVelocities[i];
+			} else {
+				// Use Bk to get the link velocity response for CFM.
+				deltaVelocity = cachedImpulseResponseLocal(sim, i, impulseInLink);
+			}
+			const Vec3 response = rotate(pose.q, spatialMotionLinear(deltaVelocity));
 			maximumLinearResponse = std::max(maximumLinearResponse, response(axis));
 		}
 		scratch.linkCfm[i] = sim.settings.cfmScale * maximumLinearResponse;
 	}
 }
 
-inline void applyImpulseToJointVelocities(Simulation& sim, int linkId, const SpatialVec& impulseInLink) {
-	articulationImpulseResponseLocal(sim, linkId, impulseInLink);
+// Apply point J (Nx3) or link Jk (Nx6) to obtain joint velocity changes.
+inline void applyImpulseToJointVelocities(Simulation& sim, const Eigen::MatrixXf& response, const SpatialVec& impulse) {
 	for (int i = 0; i < jointCount(sim.model); ++i) {
-		setJointVelocity(sim, i, sim.data.qd(i) + sim.scratch.dynamics.impulseJointDeltaVelocity(i));
+		float deltaVelocity = 0.0f;
+		for (int axis = 0; axis < response.cols(); ++axis) {
+			deltaVelocity += response(i, axis) * impulse(axis);
+		}
+		setJointVelocity(sim, i, sim.data.qd(i) + deltaVelocity);
 	}
-	updateArticulationVelocities(sim);
 }
 
 inline void computeImpulseResponseBasis(Simulation& sim) {
 	Dynamics& scratch = sim.scratch.dynamics;
 	scratch.impulseResponseBasis.resize(jointCount(sim.model));
+	scratch.impulseJointResponseBasis.resize(jointCount(sim.model));
 	for (int i = 0; i < jointCount(sim.model); ++i) {
+		scratch.impulseJointResponseBasis[i].resize(jointCount(sim.model), 6);
 		for (int axis = 0; axis < 6; ++axis) {
 			SpatialVec impulse = SpatialVec::Zero();
 			impulse(axis) = 1.0f;
+			// One recovery supplies matching columns of Bk (6x6) and Jk (Nx6).
 			articulationImpulseResponseLocal(sim, i, impulse);
 			scratch.impulseResponseBasis[i].col(axis) = scratch.impulseLinkDeltaVelocities[i];
+			scratch.impulseJointResponseBasis[i].col(axis) = scratch.impulseJointDeltaVelocity;
 		}
 	}
-}
-
-inline SpatialVec cachedImpulseResponseLocal(const Simulation& sim, int linkId, const SpatialVec& impulseInLink) {
-	const std::vector<SpatialMat>& responses = sim.scratch.dynamics.impulseResponseBasis;
-	assert(linkId >= 0 && linkId < static_cast<int>(responses.size()));
-	// Preserve the existing accumulation order for the six basis impulses.
-	SpatialVec response = SpatialVec::Zero();
-	for (int axis = 0; axis < 6; ++axis) {
-		response += responses[linkId].col(axis) * impulseInLink(axis);
-	}
-	return response;
 }
 
 inline float computeCachedNormalResponse(
@@ -352,24 +386,9 @@ inline float computeCachedNormalResponse(
 	const Vec3 worldOriginToLinkOriginInLink = worldToLinkRotation * (pose.p - pointWorld);
 	const SpatialMat worldToLink = getSpatialTransformationMat(worldToLinkRotation, worldOriginToLinkOriginInLink);
 	const SpatialVec impulseInLink = worldToLink * makeSpatialForce(normal, Vec3::Zero());
+	// Query Bk for a normal or tangent response without forming K.
 	const SpatialVec deltaVelocity = cachedImpulseResponseLocal(sim, linkId, impulseInLink);
 	return (spatialTranspose(impulseInLink) * deltaVelocity)(0, 0);
-}
-
-inline void linkTwistsFromJointVelocityVector(Simulation& sim, const Eigen::VectorXf& jointVelocities) {
-	const Model& model = sim.model;
-	const DerivedData& derived_data = sim.derived_data;
-	std::vector<SpatialVec>& twists = sim.scratch.dynamics.impulseLinkTwists;
-	twists.resize(jointCount(model));
-	for (int i = 0; i < jointCount(model); ++i) {
-		const int parent = model.joints[i].parentBody;
-		SpatialVec parentTwist = SpatialVec::Zero();
-		if (parent >= 0) {
-			parentTwist = derived_data.parentToChildMotion[i] * twists[parent];
-		}
-		const SpatialVec jointTwist = derived_data.motionSubspace[i] * jointVelocities(i);
-		twists[i] = parentTwist + jointTwist;
-	}
 }
 
 // Body indices refer to Model; -1 is the fixed ground.
@@ -383,12 +402,10 @@ inline const Transform3& bodyPose(const Simulation& sim, int body) {
 inline Mat3 computeRigidBodyEffectiveMass(const Simulation& sim, const Vec3& pointWorld) {
 	Mat3 K;
 
-	// K maps a world-space impulse to the contact-point velocity change caused
-	// by both linear and angular response of this rigid body.
+	// K (3x3) maps world point impulses to point velocity changes.
 	const Vec3 r = pointWorld - sim.data.rigidPoseWorld.p;
 
-	// Probe one unit impulse along each world axis. The resulting point
-	// velocity changes become the columns of K.
+	// Build each K column from one world-axis unit impulse.
 	for (int col = 0; col < 3; ++col) {
 		Vec3 impulseWorld = Vec3::Zero();
 		impulseWorld(col) = 1.0f;
@@ -404,39 +421,44 @@ inline Mat3 computeRigidBodyEffectiveMass(const Simulation& sim, const Vec3& poi
 }
 
 inline float effectiveInvMassAlong(const Mat3& effectiveInvMassMatrix, const Vec3& direction) {
+	// Project K along a normal or tangent to get the scalar response.
 	return dot(direction, effectiveInvMassMatrix * direction);
 }
 
-inline Mat3 computeArticulationLinkEffectiveMass(Simulation& sim, int linkId, const Vec3& pointWorld) {
-	const Dynamics& scratch = sim.scratch.dynamics;
+inline Mat3 computeArticulationLinkEffectiveMass(
+	Simulation& sim, int linkId, const Vec3& pointWorld, Eigen::MatrixXf& jointResponse) {
 	const Transform3& linkPose = sim.derived_data.linkPoseWorld[linkId];
 	const Mat3 worldToLinkR = quatToMat3(linkPose.q.conjugate());
 	const Vec3 worldOriginToLinkOriginInLink = worldToLinkR * (linkPose.p - pointWorld);
 
-	// worldToLinkR asks ABA for a response matrix expressed in world axes:
-	// world impulse at pointWorld -> world velocity change at pointWorld.
+	// Build K (3x3) and point J (Nx3) together from three world point impulses.
 	const SpatialMat pointToLink = getSpatialTransformationMat(worldToLinkR, worldOriginToLinkOriginInLink);
 	const SpatialMat linkToPoint = getInverseSpatialTransformationMat(worldToLinkR, worldOriginToLinkOriginInLink);
 	Mat3 responseMatrix;
+	jointResponse.resize(jointCount(sim.model), 3);
 	for (int column = 0; column < 3; ++column) {
 		Vec3 pointImpulse = Vec3::Zero();
 		pointImpulse(column) = 1.0f;
 		const SpatialVec impulseInLink = pointToLink * makeSpatialForce(pointImpulse, Vec3::Zero());
 		articulationImpulseResponseLocal(sim, linkId, impulseInLink);
-		responseMatrix.col(column) = spatialMotionLinear(linkToPoint * scratch.impulseLinkDeltaVelocities[linkId]);
+		const SpatialVec& deltaVelocity = sim.scratch.dynamics.impulseLinkDeltaVelocities[linkId];
+		responseMatrix.col(column) = spatialMotionLinear(linkToPoint * deltaVelocity);
+		jointResponse.col(column) = sim.scratch.dynamics.impulseJointDeltaVelocity;
 	}
 	return responseMatrix;
 }
 
-inline Mat3 computeBodyEffectiveMass(Simulation& sim, int body, const Vec3& pointWorld) {
+inline Mat3 computeBodyEffectiveMass(
+	Simulation& sim, int body, const Vec3& pointWorld, Eigen::MatrixXf& jointResponse) {
+	// Return the body's K and also store point J for an articulation link.
 	if (body < 0)
 		return Mat3::Zero();
 	if (body == jointCount(sim.model))
 		return computeRigidBodyEffectiveMass(sim, pointWorld);
-	return computeArticulationLinkEffectiveMass(sim, body, pointWorld);
+	return computeArticulationLinkEffectiveMass(sim, body, pointWorld, jointResponse);
 }
 
-// Query one direction without constructing a point response matrix.
+// Query a direction using Bk for articulation links or inverse mass and inertia for the free body.
 inline float bodyImpulseResponseAlong(const Simulation& sim, int body, const Vec3& pointWorld, const Vec3& direction) {
 	if (body < 0)
 		return 0.0f;
@@ -455,9 +477,19 @@ inline Vec3 rigidBodyPointVelocityWorld(const Simulation& sim, const Vec3& point
 	return sim.derived_data.rigidLinearVelocityWorld + cross(sim.derived_data.rigidAngularVelocityWorld, r);
 }
 
+// Reuse the pose-dependent Jacobian with the latest joint velocities.
+inline SpatialVec articulationLinkVelocityLocal(const Simulation& sim, int linkId) {
+	const Eigen::MatrixXf& jacobian = sim.derived_data.linkVelocityJacobianLocal[linkId];
+	SpatialVec velocity = SpatialVec::Zero();
+	for (int ancestor = linkId; ancestor >= 0; ancestor = sim.model.joints[ancestor].parentBody) {
+		velocity += jacobian.col(ancestor) * sim.data.qd(ancestor);
+	}
+	return velocity;
+}
+
 inline Vec3 articulationLinkPointVelocityWorld(const Simulation& sim, int linkId, const Vec3& pointWorld) {
 	const Transform3& linkPose = sim.derived_data.linkPoseWorld[linkId];
-	const SpatialVec twistLocal = sim.derived_data.linkTwistLocal[linkId];
+	const SpatialVec twistLocal = articulationLinkVelocityLocal(sim, linkId);
 
 	const Vec3 angularWorld = rotate(linkPose.q, spatialMotionAngular(twistLocal));
 	const Vec3 linearWorld = rotate(linkPose.q, spatialMotionLinear(twistLocal));
@@ -481,12 +513,21 @@ inline Vec3 relativeContactVelocityWorld(
 }
 
 // Apply contact impulse deltas to the addressed simulation object.
-inline void applyBodyImpulse(Simulation& sim, int body, const Vec3& pointWorld, const Vec3& impulseWorld) {
+inline void applyBodyImpulse(Simulation& sim,
+	int body,
+	const Vec3& pointWorld,
+	const Vec3& impulseWorld,
+	const Eigen::MatrixXf& pointJointResponse) {
 	if (body < 0)
 		return;
 	if (body == jointCount(sim.model)) {
 		const Vec3 r = pointWorld - sim.data.rigidPoseWorld.p;
 		applyRigidBodyImpulse(sim, impulseWorld, r);
+		return;
+	}
+	if (sim.settings.contactResponseMode == ContactResponseMode::KMatrix) {
+		// Point J already includes the lever arm and acts on the world impulse.
+		applyImpulseToJointVelocities(sim, pointJointResponse, makeSpatialForce(impulseWorld, Vec3::Zero()));
 		return;
 	}
 	const Transform3& pose = sim.derived_data.linkPoseWorld[body];
@@ -495,7 +536,8 @@ inline void applyBodyImpulse(Simulation& sim, int body, const Vec3& pointWorld, 
 	const SpatialVec impulseInWorld = makeSpatialForce(impulseWorld, Vec3::Zero());
 	const SpatialMat spatialTransWorldToLink = getSpatialTransformationMat(worldToLinkR, worldOriginToLinkOriginInLink);
 	const SpatialVec impulseInLink = spatialTransWorldToLink * impulseInWorld;
-	applyImpulseToJointVelocities(sim, body, impulseInLink);
+	// Link Jk acts on the six-component local spatial impulse.
+	applyImpulseToJointVelocities(sim, sim.scratch.dynamics.impulseJointResponseBasis[body], impulseInLink);
 }
 
 // Joint velocities and impulse response.
@@ -505,6 +547,8 @@ inline float jointAxisRelativeVelocity(const Simulation& sim, int linkId) {
 }
 
 inline float computeJointAxisImpulseResponse(Simulation& sim, int linkId) {
+	// Input: joint index and prepared dynamics. Output: relative angular response per unit impulse.
+	// Also stores the joint velocity changes per unit impulse for the constraint solver.
 	Dynamics& scratch = sim.scratch.dynamics;
 	Eigen::VectorXf& jointDeltaVelocityPerImpulse = sim.scratch.constraints.joints[linkId].deltaVelocityPerImpulse;
 	const Joint& joint = sim.model.joints[linkId];
@@ -513,16 +557,29 @@ inline float computeJointAxisImpulseResponse(Simulation& sim, int linkId) {
 	if (axisInChild.squaredNorm() == 0.0f) {
 		return 0.0f;
 	}
-	const SpatialVec childImpulse = makeSpatialForce(Vec3::Zero(), axisInChild);
-	articulationImpulseResponseLocal(sim, linkId, childImpulse);
-	jointDeltaVelocityPerImpulse += scratch.impulseJointDeltaVelocity;
-	if (joint.parentBody >= 0) {
-		const Vec3 axisInParent = rotate(sim.derived_data.rotationParentToChild[linkId].conjugate(), axisInChild);
-		const SpatialVec parentImpulse = makeSpatialForce(Vec3::Zero(), -axisInParent);
-		articulationImpulseResponseLocal(sim, joint.parentBody, parentImpulse);
+	// Reuse angular columns of Jk in basis mode; K mode queries the joint impulse directly.
+	if (sim.settings.contactResponseMode == ContactResponseMode::ImpulseResponseBasis) {
+		jointDeltaVelocityPerImpulse = scratch.impulseJointResponseBasis[linkId].rightCols(3) * axisInChild;
+	} else {
+		const SpatialVec childImpulse = makeSpatialForce(Vec3::Zero(), axisInChild);
+		articulationImpulseResponseLocal(sim, linkId, childImpulse);
 		jointDeltaVelocityPerImpulse += scratch.impulseJointDeltaVelocity;
 	}
-	linkTwistsFromJointVelocityVector(sim, jointDeltaVelocityPerImpulse);
+	if (joint.parentBody >= 0) {
+		const Vec3 axisInParent = rotate(sim.derived_data.rotationParentToChild[linkId].conjugate(), axisInChild);
+		if (sim.settings.contactResponseMode == ContactResponseMode::ImpulseResponseBasis) {
+			// Add the opposite parent angular impulse through the parent's Jk.
+			jointDeltaVelocityPerImpulse +=
+				scratch.impulseJointResponseBasis[joint.parentBody].rightCols(3) * (-axisInParent);
+		} else {
+			const SpatialVec parentImpulse = makeSpatialForce(Vec3::Zero(), -axisInParent);
+			articulationImpulseResponseLocal(sim, joint.parentBody, parentImpulse);
+			jointDeltaVelocityPerImpulse += scratch.impulseJointDeltaVelocity;
+		}
+	}
+	// Input: joint velocity changes per unit impulse. Output: temporary link velocity changes.
+	// Actual joint and link velocities remain unchanged.
+	linkTwistsFromJointVelocities(sim, jointDeltaVelocityPerImpulse, scratch.impulseLinkTwists);
 	SpatialVec parentDeltaTwistInChild = SpatialVec::Zero();
 	if (joint.parentBody >= 0) {
 		parentDeltaTwistInChild =
@@ -537,7 +594,7 @@ inline float computeJointAxisImpulseResponse(Simulation& sim, int linkId) {
 	return response;
 }
 
-// Link velocities are refreshed before contact solving consumes them.
+// Keep joint velocities current for subsequent constraint rows.
 inline void applyJointConstraintImpulse(Simulation& sim, int linkId, float deltaImpulse) {
 	if (deltaImpulse == 0.0f) {
 		return;

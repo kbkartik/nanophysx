@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <vector>
 
@@ -21,9 +20,6 @@ namespace nanophysx {
 // Advance rigid body and joint velocities and poses over a timestep.
 
 inline void integrateRigidBodyVelocities(Simulation& sim) {
-	if (sim.derived_data.rigidInverseMass == 0.0f)
-		return;
-
 	Data& data = sim.data;
 	data.rigidLinearMomentumWorld += data.rigidForceWorld * sim.settings.physicsDt;
 	data.rigidAngularMomentumWorld += data.rigidTorqueWorld * sim.settings.physicsDt;
@@ -70,10 +66,19 @@ inline void addConstraintAccelerations(Simulation& sim, const Eigen::VectorXf& v
 	}
 }
 
-inline void applyContactImpulse(
-	Simulation& sim, int bodyA, int bodyB, const Vec3& pointA, const Vec3& pointB, const Vec3& impulse) {
-	applyBodyImpulse(sim, bodyA, pointA, impulse);
-	applyBodyImpulse(sim, bodyB, pointB, -impulse);
+inline void applyContactImpulse(Simulation& sim,
+	int bodyA,
+	int bodyB,
+	const Vec3& pointA,
+	const Vec3& pointB,
+	const Vec3& impulse,
+	const std::array<Eigen::MatrixXf, 2>& jointResponse) {
+	if (impulse.x() == 0.0f && impulse.y() == 0.0f && impulse.z() == 0.0f) {
+		return;
+	}
+	// Use each side's point J in K mode; basis mode selects its link Jk.
+	applyBodyImpulse(sim, bodyA, pointA, impulse, jointResponse[0]);
+	applyBodyImpulse(sim, bodyB, pointB, -impulse, jointResponse[1]);
 }
 
 // Normal warm starting precedes friction preparation and its warm start.
@@ -82,14 +87,16 @@ inline void applyNormalWarmStart(Simulation& sim) {
 		for (int i = 0; i < static_cast<int>(group.contactIndices.size()); ++i) {
 			const Contact& contact = sim.collision.contacts[group.contactIndices[i]];
 			float& impulse = group.normalImpulse[i];
-			impulse = std::clamp(impulse, 0.0f, std::max(0.0f, contact.maxNormalImpulse));
+			impulse = std::clamp(impulse, 0.0f, contact.maxNormalImpulse);
 			if (impulse > 0.0f) {
+				// Warm-start the normal impulse through point J or link Jk.
 				applyContactImpulse(sim,
 					contact.bodyA,
 					contact.bodyB,
 					contact.pointAWorld,
 					contact.pointBWorld,
-					contact.normalWorld * impulse);
+					contact.normalWorld * impulse,
+					group.normalJointResponse[i]);
 			}
 		}
 	}
@@ -102,24 +109,36 @@ inline void applyFrictionAnchorWarmStart(Simulation& sim) {
 		for (int a = 0; a < patch.anchorCount; ++a) {
 			const Vec3 impulse = frictionImpulseWorld(group, a);
 			if (impulse.squaredNorm() > 0.0f) {
-				applyContactImpulse(
-					sim, bodies[0], bodies[1], group.frictionPointAWorld[a], group.frictionPointBWorld[a], impulse);
+				// Warm-start the anchor impulse through point J or link Jk.
+				applyContactImpulse(sim,
+					bodies[0],
+					bodies[1],
+					group.frictionPointAWorld[a],
+					group.frictionPointBWorld[a],
+					impulse,
+					group.frictionJointResponse[a]);
 			}
 		}
 	}
 }
 
-// Solve PGS drives.
+// Solve PGS drives or TGS drives corrected by the accumulated temporal motion.
 
-inline void solveImplicitDriveIteration(Simulation& sim) {
+inline void solveJointDriveIteration(Simulation& sim) {
 	for (int linkId = 0; linkId < jointCount(sim.model); ++linkId) {
 		JointConstraint& row = sim.scratch.constraints.joints[linkId];
 		if (!row.active) {
 			continue;
 		}
 		const float velocity = jointAxisRelativeVelocity(sim, linkId);
-		const float impulse = row.driveImpulse * row.driveImpulseMultiplier + velocity * row.driveVelocityMultiplier
+		float impulse = row.driveImpulse * row.driveImpulseMultiplier + velocity * row.driveVelocityMultiplier
 			+ row.driveTargetVelocityWithBias;
+		if (sim.settings.solverType == SolverType::TGS) {
+			const SolverData& state = sim.scratch.solver;
+			// Preserve TGS order: subtract motion bias, add target motion, then clamp and apply once.
+			impulse = impulse - state.jointPositionDelta(linkId) * row.driveBiasCoefficient
+				+ state.elapsedTime * row.driveTargetPositionBias;
+		}
 		const float clampedImpulse = std::clamp(impulse, -row.driveMaxImpulse, row.driveMaxImpulse);
 		const float deltaImpulse = clampedImpulse - row.driveImpulse;
 		row.driveImpulse = clampedImpulse;
@@ -273,24 +292,6 @@ inline Vec3 tgsBodyWorldPoint(int body, const Vec3& pointLocal, const SolverData
 	return body < 0 ? pointLocal : transformPoint(state.temporalBodyPoseWorld[body], pointLocal);
 }
 
-inline void solveTGSDriveIteration(Simulation& sim) {
-	for (int linkId = 0; linkId < jointCount(sim.model); ++linkId) {
-		JointConstraint& row = sim.scratch.constraints.joints[linkId];
-		if (!row.active) {
-			continue;
-		}
-		const float velocity = jointAxisRelativeVelocity(sim, linkId);
-		const float positionDelta = sim.scratch.solver.jointPositionDelta(linkId);
-		const float impulse = row.driveImpulse * row.driveImpulseMultiplier + velocity * row.driveVelocityMultiplier
-			+ row.driveTargetVelocityWithBias - positionDelta * row.driveBiasCoefficient
-			+ sim.scratch.solver.elapsedTime * row.driveTargetPositionBias;
-		const float clampedImpulse = std::clamp(impulse, -row.driveMaxImpulse, row.driveMaxImpulse);
-		const float deltaImpulse = clampedImpulse - row.driveImpulse;
-		row.driveImpulse = clampedImpulse;
-		applyJointConstraintImpulse(sim, linkId, deltaImpulse);
-	}
-}
-
 // Solve a normal row using the target prepared for PGS or corrected by TGS motion.
 inline void solveContactNormal(Simulation& sim, ContactConstraint& group, int i, bool velocityIteration) {
 	const Contact& contact = sim.collision.contacts[group.contactIndices[i]];
@@ -316,13 +317,15 @@ inline void solveContactNormal(Simulation& sim, ContactConstraint& group, int i,
 		delta = (target - velocity) / (group.normalResponse[i] + group.cfm);
 	}
 	const float oldImpulse = group.normalImpulse[i];
-	group.normalImpulse[i] = std::clamp(oldImpulse + delta, 0.0f, std::max(0.0f, contact.maxNormalImpulse));
+	group.normalImpulse[i] = std::clamp(oldImpulse + delta, 0.0f, contact.maxNormalImpulse);
+	// Apply the normal impulse delta through point J or link Jk.
 	applyContactImpulse(sim,
 		contact.bodyA,
 		contact.bodyB,
 		contact.pointAWorld,
 		contact.pointBWorld,
-		contact.normalWorld * (group.normalImpulse[i] - oldImpulse));
+		contact.normalWorld * (group.normalImpulse[i] - oldImpulse),
+		group.normalJointResponse[i]);
 }
 
 // PGS applies one tangent impulse before reading velocity for the next tangent.
@@ -351,7 +354,14 @@ inline void solvePGSFrictionAnchor(
 			group.frictionBroken[a] = group.frictionBroken[a] || std::abs(proposed) > staticLimit;
 			impulse = clampFrictionImpulse(proposed, staticLimit, dynamicLimit);
 		}
-		applyContactImpulse(sim, bodies[0], bodies[1], pointA, pointB, tangent * (impulse - oldImpulse));
+		// Apply this tangent impulse delta through the anchor's point J or link Jk.
+		applyContactImpulse(sim,
+			bodies[0],
+			bodies[1],
+			pointA,
+			pointB,
+			tangent * (impulse - oldImpulse),
+			group.frictionJointResponse[a]);
 	}
 }
 
@@ -386,7 +396,7 @@ inline void solveTGSFrictionAnchor(
 	const float candidateMagnitude = std::sqrt(candidate0 * candidate0 + candidate1 * candidate1);
 	if (candidateMagnitude > staticLimit) {
 		group.frictionBroken[a] = true;
-		const float ratio = std::min(dynamicLimit, candidateMagnitude) / candidateMagnitude;
+		const float ratio = dynamicLimit / candidateMagnitude;
 		candidate0 *= ratio;
 		candidate1 *= ratio;
 	}
@@ -394,7 +404,14 @@ inline void solveTGSFrictionAnchor(
 	group.frictionImpulse1[a] = candidate1;
 	const Vec3 impulse = group.frictionTangent0World[a] * (candidate0 - oldImpulse0)
 		+ group.frictionTangent1World[a] * (candidate1 - oldImpulse1);
-	applyContactImpulse(sim, bodies[0], bodies[1], group.frictionPointAWorld[a], group.frictionPointBWorld[a], impulse);
+	// Apply the combined tangent impulse delta through the anchor's point J or link Jk.
+	applyContactImpulse(sim,
+		bodies[0],
+		bodies[1],
+		group.frictionPointAWorld[a],
+		group.frictionPointBWorld[a],
+		impulse,
+		group.frictionJointResponse[a]);
 }
 
 // Both solvers visit the prepared patch list. Sum normal support once per patch.
@@ -412,8 +429,8 @@ inline void solveContactGroups(Simulation& sim, ContactSolveGroup solveGroup, bo
 		}
 		const CachedFrictionPatch& patch = contactConstraintPatch(sim, group);
 		const float support = frictionAnchorNormalLimit(group, patch);
-		const float staticLimit = std::max(0.0f, patch.muStatic * support);
-		const float dynamicLimit = std::max(0.0f, patch.muDynamic * support);
+		const float staticLimit = patch.muStatic * support;
+		const float dynamicLimit = patch.muDynamic * support;
 		for (int a = 0; a < patch.anchorCount; ++a) {
 			if (sim.settings.solverType == SolverType::TGS) {
 				solveTGSFrictionAnchor(sim, group, a, staticLimit, dynamicLimit);
@@ -434,15 +451,11 @@ inline void prepareContactSolve(Simulation& sim) {
 }
 
 inline void solveConstraintIteration(Simulation& sim, bool velocityIteration) {
-	if (sim.settings.solverType == SolverType::TGS) {
-		if (!velocityIteration)
-			solveTGSDriveIteration(sim);
-	} else {
-		solveImplicitDriveIteration(sim);
+	if (sim.settings.solverType == SolverType::PGS || !velocityIteration) {
+		solveJointDriveIteration(sim);
 	}
 	solveJointFrictionIteration(sim);
 	solveJointLimitIteration(sim, velocityIteration);
-	updateArticulationVelocities(sim);
 	solveContactGroups(sim, ContactSolveGroup::Dynamic, velocityIteration);
 	solveContactGroups(sim, ContactSolveGroup::Static, velocityIteration);
 	solveJointVelocityLimitIteration(sim);
@@ -459,12 +472,10 @@ inline void advanceTGSTemporalState(SolverData& state, const Simulation& sim) {
 		jointPose(joint, state.temporalQ(i), parent, state.temporalBodyPoseWorld[i], rotation, offset);
 		state.jointPositionDelta(i) = state.temporalQ(i) - sim.data.q(i);
 	}
-	if (sim.derived_data.rigidInverseMass != 0.0f) {
-		integrateRigidBodyPose(state.temporalBodyPoseWorld.back(),
-			state.substepDt,
-			sim.derived_data.rigidLinearVelocityWorld,
-			sim.derived_data.rigidAngularVelocityWorld);
-	}
+	integrateRigidBodyPose(state.temporalBodyPoseWorld.back(),
+		state.substepDt,
+		sim.derived_data.rigidLinearVelocityWorld,
+		sim.derived_data.rigidAngularVelocityWorld);
 	state.elapsedTime += state.substepDt;
 }
 
@@ -491,7 +502,6 @@ inline void solveTGSConstraints(Simulation& sim) {
 		solveConstraintIteration(sim, true);
 	}
 	finishContactFrame(sim);
-	assert(state.velocityBeforeConstraints.size() == jointCount(sim.model));
 	addConstraintAccelerations(sim, state.velocityBeforeConstraints);
 	sim.data.q = state.temporalQ;
 	updateArticulationKinematics(sim);
@@ -530,7 +540,6 @@ inline void solvePGSConstraints(Simulation& sim) {
 		solveConstraintIteration(sim, true);
 	}
 	finishContactFrame(sim);
-	assert(state.velocityBeforeConstraints.size() == jointCount(sim.model));
 	addConstraintAccelerations(sim, state.velocityBeforeConstraints);
 }
 
@@ -574,6 +583,7 @@ inline StepStatus stepSimulation(Simulation& sim) {
 	// Read pending joint forces directly. Dynamics uses separate calculation buffers.
 	prepareABAScratch(sim);
 	if (sim.settings.contactResponseMode == ContactResponseMode::ImpulseResponseBasis) {
+		// Build Bk and Jk for every articulation link before constraint preparation.
 		computeImpulseResponseBasis(sim);
 	}
 	forwardDynamicsABA(sim);
@@ -590,14 +600,12 @@ inline StepStatus stepSimulation(Simulation& sim) {
 		// PGS advances positions with its saved position phase velocities.
 		integrateJointPositions(
 			sim.model, sim.data.q, scratch.solver.postPositionPhaseJointVelocities, sim.settings.physicsDt);
-		if (sim.derived_data.rigidInverseMass != 0.0f) {
-			integrateRigidBodyPose(sim.data.rigidPoseWorld,
-				sim.settings.physicsDt,
-				scratch.solver.postPositionPhaseLinearVelocity,
-				scratch.solver.postPositionPhaseAngularVelocity);
-			updateRigidBodyWorldInverseInertia(sim);
-			updateRigidBodyVelocities(sim);
-		}
+		integrateRigidBodyPose(sim.data.rigidPoseWorld,
+			sim.settings.physicsDt,
+			scratch.solver.postPositionPhaseLinearVelocity,
+			scratch.solver.postPositionPhaseAngularVelocity);
+		updateRigidBodyWorldInverseInertia(sim);
+		updateRigidBodyVelocities(sim);
 		updateArticulationKinematics(sim);
 	}
 	clearRigidBodyForces(sim.data);

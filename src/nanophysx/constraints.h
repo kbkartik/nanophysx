@@ -14,20 +14,19 @@ namespace nanophysx {
 inline void prepareJointDrive(
 	JointConstraint& row, const Joint& joint, int linkId, float response, const Simulation& sim) {
 	const float dt = sim.settings.physicsDt;
-	const float substepDt = sim.settings.solverType == SolverType::TGS ? sim.scratch.solver.substepDt : dt;
+	const float driveDt = sim.settings.solverType == SolverType::TGS ? sim.scratch.solver.substepDt : dt;
 	const float positionError = sim.data.targetQ(linkId) - sim.data.q(linkId);
 	const float targetVelocity = sim.data.targetQd(linkId);
-	const float driveDt = sim.settings.solverType == SolverType::TGS ? substepDt : dt;
 	const float a = driveDt * (driveDt * joint.kp + joint.kd);
 	const float b = driveDt * joint.kd * targetVelocity;
-	const float x = response > 0.0f ? 1.0f / (1.0f + a * response) : 0.0f;
+	const float x = 1.0f / (1.0f + a * response);
 	row.driveImpulse = 0.0f;
 	row.driveMaxImpulse = joint.driveMaxForce * dt;
 	row.driveVelocityMultiplier = -x * a;
 	if (sim.settings.solverType == SolverType::TGS) {
-		const float initialBias = positionError - (dt - substepDt) * targetVelocity;
+		const float initialBias = positionError - (dt - driveDt) * targetVelocity;
 		row.driveImpulseMultiplier = 1.0f;
-		row.driveBiasCoefficient = joint.kp * x * substepDt;
+		row.driveBiasCoefficient = joint.kp * x * driveDt;
 		row.driveTargetVelocityWithBias = x * b + row.driveBiasCoefficient * initialBias;
 		row.driveTargetPositionBias = row.driveBiasCoefficient * targetVelocity;
 	} else {
@@ -43,7 +42,6 @@ inline void prepareJointDrive(
 inline void prepareJointConstraints(Simulation& sim) {
 	const Dynamics& scratch = sim.scratch.dynamics;
 	Constraints& constraints = sim.scratch.constraints;
-	const float dt = sim.settings.physicsDt;
 	updateArticulationLinkCfm(sim);
 	// Keep indexed rows alive so their response vectors retain storage between steps.
 	constraints.joints.resize(jointCount(sim.model));
@@ -52,15 +50,12 @@ inline void prepareJointConstraints(Simulation& sim) {
 		JointConstraint& row = constraints.joints[linkId];
 		row.active = false;
 
-		const float staticEffort = joint.staticFrictionEffort;
-		const float viscousCoefficient = joint.viscousFrictionCoefficient;
 		if (joint.dofLocked) {
 			continue;
 		}
 
-		const Vec3& axisInChild = sim.derived_data.constraintAxisInChild[linkId];
 		const float response = computeJointAxisImpulseResponse(sim, linkId);
-		if (axisInChild.squaredNorm() == 0.0f || response <= sim.settings.minJointConstraintResponse) {
+		if (response <= sim.settings.minJointConstraintResponse) {
 			continue;
 		}
 		// Joint response regularization.
@@ -73,9 +68,9 @@ inline void prepareJointConstraints(Simulation& sim) {
 
 		prepareJointDrive(row, joint, linkId, response, sim);
 		row.frictionImpulse = 0.0f;
-		row.staticFrictionImpulse = staticEffort * dt;
-		row.dynamicFrictionImpulse = joint.dynamicFrictionEffort * dt;
-		row.viscousFrictionImpulseCoefficient = viscousCoefficient * dt;
+		row.staticFrictionImpulse = joint.staticFrictionEffort * sim.settings.physicsDt;
+		row.dynamicFrictionImpulse = joint.dynamicFrictionEffort * sim.settings.physicsDt;
+		row.viscousFrictionImpulseCoefficient = joint.viscousFrictionCoefficient * sim.settings.physicsDt;
 		row.limitImpulseLow = 0.0f;
 		row.limitImpulseHigh = 0.0f;
 		row.limitErrorLow = sim.data.q(linkId) - joint.limitLower;

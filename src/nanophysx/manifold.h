@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -44,7 +43,6 @@ inline CachedContactPoint makeCachedContactPoint(const Simulation& sim, const Co
 	cached.localPointB = bodyLocalPoint(sim, contact.bodyB, contact.pointBWorld);
 	cached.normalLocalB = normalizedOrZero(
 		bodyLocalVector(sim, contact.bodyB, contact.normalWorld), sim.settings.minNormalizedVectorSquaredNorm);
-	cached.pointAWorld = contact.pointAWorld;
 	cached.separation = contact.separation;
 	cached.restDistance = contact.restDistance;
 
@@ -100,7 +98,6 @@ inline bool refreshCachedContactPoint(Simulation& sim, int manifoldIndex, int po
 		return false;
 	}
 
-	point.pointAWorld = contact.pointAWorld;
 	point.separation = separation;
 	point.matchedThisFrame = true;
 	contact.bodyA = manifold.bodyA;
@@ -621,17 +618,12 @@ inline void writeBackSolvedContactImpulses(Simulation& sim) {
 			continue;
 		}
 
-		assert(contact.manifoldIndex >= 0 && contact.manifoldIndex < static_cast<int>(sim.data.manifolds.size()));
-
 		ContactManifold& manifold = sim.data.manifolds[contact.manifoldIndex];
-		assert(contact.pointIndex < static_cast<int>(manifold.points.size()));
-
 		CachedContactPoint& point = manifold.points[contact.pointIndex];
 		point.normalImpulse = contact.normalImpulse;
 		point.separation = contact.separation;
 		point.restDistance = contact.restDistance;
 
-		point.pointAWorld = contact.pointAWorld;
 		point.normalLocalB = normalizedOrZero(
 			bodyLocalVector(sim, manifold.bodyB, contact.normalWorld), sim.settings.minNormalizedVectorSquaredNorm);
 	}

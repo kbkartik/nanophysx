@@ -184,7 +184,6 @@ struct CachedContactPoint {
 	Vec3 localPointA;
 	Vec3 localPointB;
 	Vec3 normalLocalB;
-	Vec3 pointAWorld;  // Refreshed during matching, not a final-pose query.
 	float separation;  // Previous separation is needed for cache replacement.
 	float restDistance;
 	float normalImpulse;
@@ -273,10 +272,12 @@ struct DerivedData {
 	std::vector<Vec3> parentComToChildComInChild;
 	std::vector<SpatialMat> parentToChildMotion;
 	std::vector<SpatialMat> childToParentForce;
+	// Pose-dependent mapping from joint speeds to local link velocity.
+	std::vector<Eigen::MatrixXf> linkVelocityJacobianLocal;
 	// Refresh after orientation or body inverse inertia changes.
 	Mat3 rigidInverseInertiaWorld;
 
-	// Current velocities. Impulses update the values consumed by following rows.
+	// Cached link velocities. On-demand contact queries use current joint velocities instead.
 	std::vector<SpatialVec> linkTwistLocal;
 	// Refresh free body velocities after momentum, inverse mass or world inverse inertia changes.
 	Vec3 rigidLinearVelocityWorld;
@@ -296,13 +297,14 @@ struct Dynamics {
 	Eigen::VectorXf jointForce;
 	std::vector<SpatialVec> linkAcceleration;
 
-	// Reused per impulse request. Partial recovery does not fill the whole tree.
+	// Reused per impulse request. Serial recovery leaves downstream responses zero.
 	std::vector<SpatialVec> impulseArticulated;
-	std::vector<int> impulseRecoveryOrder;
 	std::vector<SpatialVec> impulseLinkDeltaVelocities;
 	Eigen::VectorXf impulseJointDeltaVelocity;
 	std::vector<SpatialVec> impulseLinkTwists;
-	std::vector<SpatialMat> impulseResponseBasis;  // Six response columns per link.
+	std::vector<SpatialMat> impulseResponseBasis;  // Bk: 6x6 local spatial response per link.
+	// Jk: Nx6 joint response per link, built alongside Bk at the starting pose.
+	std::vector<Eigen::MatrixXf> impulseJointResponseBasis;
 	std::vector<float> linkCfm;
 };
 
@@ -394,6 +396,8 @@ struct ContactConstraint {
 	std::vector<int> contactIndices;
 	// Physical responses exclude CFM so regularization cannot activate an immovable row.
 	std::vector<float> normalResponse;
+	// Point J: Nx3 world impulse response per articulation contact side in K mode.
+	std::vector<std::array<Eigen::MatrixXf, 2>> normalJointResponse;
 	std::vector<float> normalImpulse;
 	std::vector<float> normalBias;
 	std::vector<float> restitutionTargetVelocity;
@@ -414,6 +418,8 @@ struct ContactConstraint {
 	// Physical responses, as for normal rows.
 	std::array<float, 2> frictionResponse0;
 	std::array<float, 2> frictionResponse1;
+	// Point J: Nx3 world impulse response per articulation anchor side in K mode.
+	std::array<std::array<Eigen::MatrixXf, 2>, 2> frictionJointResponse;
 	std::array<float, 2> frictionBias0;
 	std::array<float, 2> frictionBias1;
 	std::array<float, 2> frictionImpulse0;
@@ -500,7 +506,6 @@ struct Simulation {
 
 	// Restore primary state and targets, clear transient work, then refresh derived state.
 	StepStatus reset(InitialState initialState);
-	void clearTransientState();
 	StepStatus step();
 };
 
