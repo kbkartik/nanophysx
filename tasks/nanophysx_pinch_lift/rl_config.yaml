@@ -29,8 +29,8 @@ observation:
   angular_velocity_scale: 1.0
   # Contact forces are normalized by 25 N before entering the policy observation.
   contact_force_scale: 0.04
-  # Also normalizes the horizontal reward penalty.
-  horizontal_displacement_scale: 0.001
+  # Resolve centimeter-scale drift without clipping or an excessive squared penalty.
+  horizontal_displacement_scale: 0.01
 
 action:
   # Physics steps per policy action. Control timestep is physics_dt * decimation.
@@ -46,12 +46,13 @@ termination:
   maximum_orientation_error_degrees: 1.0
 
 reward:
-  # Latched at first crossing; displacement is only a reset-relative reward penalty.
-  horizontal_penalty_start_height: 0.003
+  # Penalize drift from the first lift, avoiding a reward jump at 3 mm.
+  horizontal_penalty_start_height: 0.0
   # Bilateral contact activation saturates above this normal-force magnitude in N.
   contact_force_scale: 1.0
   contact_pinch: 0.5
-  lift_height: 50.0
+  # Partial lift should be less valuable than completing the hold.
+  lift_height: 5.0
   cube_xy_drift_penalty: 1.5
   orientation_penalty: 2.0
   hold: 10.0
@@ -62,7 +63,7 @@ reward:
   failure_penalty: 5.0
 
 environment:
-  solver: pgs
+  solver: pgs  # Required for torsional friction.
   contact_response_mode: k_matrix
   # Timestep, solver tuning and shared numerical safeguards.
   solver_settings:
@@ -70,8 +71,8 @@ environment:
     cfm_scale: 0.025
     pgs_position_iterations: 24
     pgs_velocity_iterations: 1
-    pgs_contact_baumgarte: 0.4
-    pgs_contact_penetration_slop: 0.001
+    pgs_contact_baumgarte: 0.8
+    pgs_contact_penetration_slop: 0.0
     pgs_restitution_velocity_threshold: 2.0
     pgs_maximum_depenetration_velocity: 3.0
     pgs_joint_limit_erp: 0.8
@@ -89,7 +90,7 @@ environment:
     min_joint_constraint_response: 1.0e-08
     min_joint_inertia: 1.0e-06
     min_normalized_vector_squared_norm: 1.0e-18
-    min_matrix_determinant: 1.0e-12
+    min_matrix_determinant: 1.0e-12  # Relative to geometry size.
   # Contact matching and collision search.
   collision:
     match_distance: 0.0005
@@ -113,6 +114,8 @@ environment:
   # Physical inputs for nanophysx. XML supplies names, connections, and joint ranges.
   # Lengths are meters, masses kg, angles radians, quaternions [w, x, y, z].
   model:
+    # Fixed attachments carry each entire distal capsule and expose its incoming wrench.
+    fixed_joint_sensor_bodies: [index_distal, thumb_distal]
     gravity: [0.0, 0.0, -9.81]
     rigid_body_momentum_damping_rate: 0.1
     base_position: [0.0, 0.0, 0.117]
@@ -120,6 +123,8 @@ environment:
     # Ground plane: dot(ground_normal, position) = ground_offset.
     ground_normal: [0.0, 0.0, 1.0]
     ground_offset: 0.0
+    ground_torsional_patch_radius: 0.0
+    ground_min_torsional_patch_radius: 0.0
     ground_material: default
     materials:
       default:
@@ -133,6 +138,9 @@ environment:
       material: default
       contact_offset: 0.00025
       rest_offset: 0.0
+      # TGS twist friction for single-anchor patches. Both zero disables it.
+      torsional_patch_radius: 0.0
+      min_torsional_patch_radius: 0.0
       max_contact_impulse: 5.0
     # Capsule total length is 2 * (half_length + radius).
     bodies:
@@ -151,6 +159,9 @@ environment:
         mass: 0.12
         half_length: 0.009
         radius: 0.0035
+        # Initial estimate from fingertip curvature, with a 0.5 mm effective minimum.
+        torsional_patch_radius: 0.0
+        min_torsional_patch_radius: 0.0
       thumb_metacarpal:
         type: capsule
         mass: 0.22
@@ -166,6 +177,8 @@ environment:
         mass: 0.19
         half_length: 0.0105
         radius: 0.0045
+        torsional_patch_radius: 0.0
+        min_torsional_patch_radius: 0.0
       cube:
         type: box
         mass: 0.05

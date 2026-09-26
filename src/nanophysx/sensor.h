@@ -8,6 +8,15 @@
 
 namespace nanophysx {
 
+// Parent-on-child [force; torque] at the child joint origin in child axes, in N and Nm.
+inline SpatialVec linkIncomingJointForce(const Simulation& sim, int linkId) {
+	const Quat worldToChild = sim.derived_data.linkPoseWorld[linkId].q.conjugate();
+	const SpatialVec& world = sim.data.linkIncomingJointForceWorld[linkId];
+	const Vec3 force = rotate(worldToChild, world.head<3>());
+	return makeSpatialForce(
+		force, rotate(worldToChild, world.tail<3>()) + cross(sim.model.joints[linkId].jointToChildCom, force));
+}
+
 // Samples are history by sensor by xyz. Contact positions are sensor by point by xyz.
 inline std::pair<StepStatus, int> stepWithContactSensors(Simulation& sim,
 	int decimation,

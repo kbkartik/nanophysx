@@ -14,9 +14,13 @@ def relative_quaternion(q, reference):
     """Return the relative quaternion with a nonnegative scalar component."""
     q = np.asarray(q, dtype=np.float32)
     reference = np.asarray(reference, dtype=np.float32)
-    scalar = np.dot(q, reference)
-    vector = reference[0] * q[1:] - q[0] * reference[1:] - np.cross(reference[1:], q[1:])
-    vector *= 1.0 if scalar >= 0.0 else -1.0
+    scalar = np.sum(q * reference, axis=-1)
+    vector = (
+        reference[..., :1] * q[..., 1:]
+        - q[..., :1] * reference[..., 1:]
+        - np.cross(reference[..., 1:], q[..., 1:])
+    )
+    vector *= np.where(scalar >= 0.0, np.float32(1.0), np.float32(-1.0))[..., None]
     return abs(scalar), vector
 
 
@@ -83,6 +87,29 @@ class NanoPinchLiftEnv(gym.Env):
 
     def step(self, action):
         action, targets = self.action_targets(action)
+        if self.advance(targets):
+            self.reward_terms = dict.fromkeys(self.reward_terms, np.float32(0.0))
+            reward = -np.float32(self.config["reward"]["failure_penalty"])
+            self.reward_terms.update(failure_penalty=reward, total=reward)
+            observation = self.last_observation
+        else:
+            observation = self.observation()
+            if not np.all(np.isfinite(observation)):
+                self.episode["failure_reason"] = "non_finite_state"
+                observation = self.last_observation
+            reward = self.reward(
+                action, np.float32(self.sim.physics_dt) * self.config["action"]["decimation"]
+            )
+        terminated = self.episode["failure_reason"] != "none" or self.episode["is_success"]
+        truncated = (
+            not terminated
+            and self.episode_step >= self.config["termination"]["episode_length_steps"]
+        )
+        self.last_observation = observation.copy()
+        return observation, reward, terminated, truncated, self.info()
+
+    def advance(self, targets):
+        """Advance physics and criteria, returning whether the state became nonfinite."""
         self.sim.set_joint_position_targets(targets)
         self.episode_step += 1
         status, self.normal_force_sample_index = self.sim.step_with_contact_sensors(
@@ -104,25 +131,8 @@ class NanoPinchLiftEnv(gym.Env):
             self.hold_start_step = None
             self.episode["hold_duration"] = np.float32(0.0)
             self.clear_contact_sensor()
-            self.reward_terms = dict.fromkeys(self.reward_terms, np.float32(0.0))
-            reward = -np.float32(self.config["reward"]["failure_penalty"])
-            self.reward_terms.update(failure_penalty=reward, total=reward)
-            observation = self.last_observation
-        else:
-            observation = self.observation()
-            if not np.all(np.isfinite(observation)):
-                self.episode["failure_reason"] = "non_finite_state"
-                observation = self.last_observation
-            reward = self.reward(
-                action, np.float32(self.sim.physics_dt) * self.config["action"]["decimation"]
-            )
-        terminated = self.episode["failure_reason"] != "none" or self.episode["is_success"]
-        truncated = (
-            not terminated
-            and self.episode_step >= self.config["termination"]["episode_length_steps"]
-        )
-        self.last_observation = observation.copy()
-        return observation, reward, terminated, truncated, self.info()
+            return True
+        return False
 
     def check_criteria(self, position, orientation, forces):
         termination, episode = self.config["termination"], self.episode
@@ -165,33 +175,53 @@ class NanoPinchLiftEnv(gym.Env):
         )
 
     def observation(self):
+        return self.observe(
+            self.state(),
+            self.episode_step,
+            self.normal_force_samples_w.mean(axis=0),
+            self.accumulated_action,
+        )
+
+    def state(self):
+        return (
+            self.sim.joint_positions,
+            self.sim.joint_velocities,
+            self.sim.rigid_body_position,
+            self.sim.rigid_body_orientation,
+            self.sim.rigid_body_linear_velocity,
+            self.sim.rigid_body_angular_velocity,
+        )
+
+    def observe(self, state, steps, forces, accumulated_action):
+        """Calculate observations for one state or a batch of states."""
+        positions, velocities, cube_position, cube_orientation, linear, angular = state
         config, termination = self.config["observation"], self.config["termination"]
         lower = self.sim.joint_position_lower
         span = self.sim.joint_position_upper - lower
-        displacement = self.sim.rigid_body_position - self.initial_state["rigid_position"]
+        displacement = cube_position - self.initial_state["rigid_position"]
         displacement /= np.array(
             [config["horizontal_displacement_scale"]] * 2 + [termination["minimum_lift_height"]],
             dtype=np.float32,
         )
-        _, relative = relative_quaternion(
-            self.sim.rigid_body_orientation, self.reset_cube_orientation_w
-        )
-        observation = np.r_[
-            2.0 * (self.sim.joint_positions - lower) / span - 1.0,
-            self.sim.joint_velocities * (1.0 / config["joint_velocity_bound"]),
-            displacement,
-            np.float32(self.episode_step) / termination["episode_length_steps"],
-            relative
-            / np.sin(
-                np.radians(np.float32(termination["maximum_orientation_error_degrees"])) / 2.0
+        _, relative = relative_quaternion(cube_orientation, self.reset_cube_orientation_w)
+        observation = np.concatenate(
+            (
+                2.0 * (positions - lower) / span - 1.0,
+                velocities * (1.0 / config["joint_velocity_bound"]),
+                displacement,
+                np.asarray(steps, dtype=np.float32)[..., None]
+                / termination["episode_length_steps"],
+                relative
+                / np.sin(
+                    np.radians(np.float32(termination["maximum_orientation_error_degrees"])) / 2.0
+                ),
+                linear / config["linear_velocity_scale"],
+                angular / config["angular_velocity_scale"],
+                np.tanh(forces * config["contact_force_scale"]).reshape(*forces.shape[:-2], -1),
+                accumulated_action,
             ),
-            self.sim.rigid_body_linear_velocity / config["linear_velocity_scale"],
-            self.sim.rigid_body_angular_velocity / config["angular_velocity_scale"],
-            np.tanh(
-                self.normal_force_samples_w.mean(axis=0) * config["contact_force_scale"]
-            ).ravel(),
-            self.accumulated_action,
-        ]
+            axis=-1,
+        )
         return np.clip(observation, -1.0, 1.0)
 
     def action_targets(self, action):
@@ -209,17 +239,29 @@ class NanoPinchLiftEnv(gym.Env):
         return action, targets
 
     def reward(self, action, elapsed):
-        config, termination, episode = (
-            self.config["reward"],
-            self.config["termination"],
+        self.reward_terms = self.calculate_rewards(
+            action,
+            elapsed,
+            self.normal_force_samples_w.mean(axis=0),
             self.episode,
+            self.hold_start_step is not None,
         )
-        forces = self.normal_force_samples_w.mean(axis=0)
-        magnitudes = np.linalg.norm(forces, axis=1)
-        pinch = np.float32(0.0)
-        if np.all(magnitudes > 0.0):
-            opposition = np.clip(-np.dot(forces[0], forces[1]) / np.prod(magnitudes), 0.0, 1.0)
-            pinch = np.min(np.tanh(magnitudes / config["contact_force_scale"])) * opposition
+        return self.reward_terms["total"]
+
+    def calculate_rewards(self, action, elapsed, forces, episode, holding):
+        """Calculate reward terms for one episode or a batch of episodes."""
+        config, termination = self.config["reward"], self.config["termination"]
+        magnitudes = np.linalg.norm(forces, axis=-1)
+        active = np.all(magnitudes > 0.0, axis=-1)
+        opposition = np.zeros(magnitudes.shape[:-1], dtype=np.float32)
+        np.divide(
+            -np.sum(forces[..., 0, :] * forces[..., 1, :], axis=-1),
+            np.prod(magnitudes, axis=-1),
+            out=opposition,
+            where=active,
+        )
+        pinch = np.min(np.tanh(magnitudes / config["contact_force_scale"]), axis=-1)
+        pinch = np.where(active, pinch * np.clip(opposition, 0.0, 1.0), np.float32(0.0))
         lift = np.clip(episode["lift_height"] / termination["minimum_lift_height"], 0.0, 1.0)
         drift = (
             episode["cube_xy_displacement"]
@@ -228,7 +270,7 @@ class NanoPinchLiftEnv(gym.Env):
         rotation = (
             episode["orientation_error_deg"] / termination["maximum_orientation_error_degrees"]
         )
-        self.reward_terms = {
+        terms = {
             "contact_pinch": elapsed * config["contact_pinch"] * pinch,
             "lift": elapsed * config["lift_height"] * lift * episode["bilateral_contact"],
             "cube_xy_drift_penalty": -elapsed
@@ -236,17 +278,17 @@ class NanoPinchLiftEnv(gym.Env):
             * config["cube_xy_drift_penalty"]
             * drift**2,
             "orientation_penalty": -elapsed * config["orientation_penalty"] * rotation**2,
-            "hold": elapsed * config["hold"] * (self.hold_start_step is not None),
+            "hold": elapsed * config["hold"] * holding,
             "residual_action_penalty": -elapsed
             * config["residual_action_penalty"]
-            * np.dot(action, action),
-            "step_penalty": -elapsed * config["step_penalty"],
+            * np.sum(action * action, axis=-1),
+            "step_penalty": np.full_like(pinch, -elapsed * config["step_penalty"]),
             "success_bonus": np.float32(config["success_bonus"]) * episode["is_success"],
             "failure_penalty": -np.float32(config["failure_penalty"])
             * (episode["failure_reason"] != "none"),
         }
-        self.reward_terms["total"] = sum(self.reward_terms.values())
-        return self.reward_terms["total"]
+        terms["total"] = sum(terms.values())
+        return terms
 
     def clear_contact_sensor(self):
         self.normal_force_samples_w.fill(0.0)

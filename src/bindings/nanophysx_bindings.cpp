@@ -225,6 +225,8 @@ Body makeBodyFromPython(const py::dict& values) {
 	}
 	body.contactOffset = values["contact_offset"].cast<float>();
 	body.restOffset = values["rest_offset"].cast<float>();
+	body.torsionalPatchRadius = values["torsional_patch_radius"].cast<float>();
+	body.minTorsionalPatchRadius = values["min_torsional_patch_radius"].cast<float>();
 	body.maxContactImpulse = values["max_contact_impulse"].cast<float>();
 	readMaterial(values["material"].cast<py::dict>(),
 		body.staticFriction,
@@ -285,6 +287,8 @@ Model makeModelFromPython(const py::dict& values) {
 	// Keep the two plane coefficients together: n.dot(point) = offset.
 	model.groundNormal = checkedVec3(values["ground_normal"].cast<py::array>(), "ground_normal");
 	model.groundOffset = values["ground_offset"].cast<float>();
+	model.groundTorsionalPatchRadius = values["ground_torsional_patch_radius"].cast<float>();
+	model.groundMinTorsionalPatchRadius = values["ground_min_torsional_patch_radius"].cast<float>();
 	readMaterial(values["ground_material"].cast<py::dict>(),
 		model.groundStaticFriction,
 		model.groundDynamicFriction,
@@ -375,6 +379,13 @@ PYBIND11_MODULE(_nanosim, module) {
 		.def_property_readonly(
 			"joint_position_upper", [](const Simulation& sim) { return jointPositionLimitsFromPython(sim, false); })
 		.def("link_pose", &linkPoseFromPython, py::arg("link_id"))
+		.def(
+			"link_incoming_joint_force",
+			[](const Simulation& sim, int linkId) {
+				checkLinkId(sim.model, linkId);
+				return linkIncomingJointForce(sim, linkId);
+			},
+			py::arg("link_id"))
 		.def("set_joint_position_targets", &setJointPositionTargetsFromPython, py::arg("target_positions"))
 		.def_property_readonly("rigid_body_position", [](const Simulation& sim) { return sim.data.rigidPoseWorld.p; })
 		.def_property_readonly(

@@ -45,6 +45,9 @@ def parse_simulation(scene, config):
         raise ValueError("model.bodies must name every physical scene body exactly once")
     if set(values["joints"]) != set(scene.hand_joint_names):
         raise ValueError("model.joints must name every hand joint exactly once")
+    sensor_bodies = set(values["fixed_joint_sensor_bodies"])
+    if not sensor_bodies <= physical_names - {scene.cube.name}:
+        raise ValueError("fixed_joint_sensor_bodies must name physical hand bodies")
 
     def physical_body(name):
         body = values["body_defaults"] | values["bodies"][name]
@@ -53,6 +56,7 @@ def parse_simulation(scene, config):
         return body | {"is_virtual": False, "material": materials[body["material"]]}
 
     bodies, joints, dof_names = [], [], []
+    original_joint_ids = []
     link_ids, physical_link_ids = {}, {}
     for body in scene.bodies:
         if body.joint.type != "hinge":
@@ -67,9 +71,22 @@ def parse_simulation(scene, config):
             "rest_rotation_parent_to_child",
         )
         joint["parent_body"] = -1 if body.parent is None else link_ids[body.parent]
+        original_joint_ids.append(len(joints))
         joints.append(joint)
         if not joint["dof_locked"]:
             dof_names.append(body.joint.name)
+        if body.name in sensor_bodies:
+            # Keep the revolute joint on a massless mount and attach the loaded capsule rigidly.
+            fixed_joint = joint | {
+                "parent_body": len(bodies),
+                "parent_com_to_joint": np.zeros(3, dtype=np.float32),
+                "rest_rotation_parent_to_child": np.array([1, 0, 0, 0], dtype=np.float32),
+                "dof_locked": True,
+                "armature": 0.0,
+            }
+            joint["joint_to_child_com"] = np.zeros(3, dtype=np.float32)
+            bodies.append({"is_virtual": True})
+            joints.append(fixed_joint)
         link_id = len(bodies)
         link_ids[body.name] = link_id
         if body.geom is None:
@@ -78,6 +95,16 @@ def parse_simulation(scene, config):
             bodies.append(physical_body(body.name))
             physical_link_ids[body.name] = link_id
     bodies.append(physical_body(scene.cube.name))
+    initial_state = initial_state_values(scene.hand_joint_names, config)
+    for name in (
+        "joint_positions",
+        "joint_velocities",
+        "joint_position_targets",
+        "joint_velocity_targets",
+    ):
+        full = np.zeros(len(joints), dtype=np.float32)
+        full[original_joint_ids] = initial_state[name]
+        initial_state[name] = full
 
     pairs = []
     body_by_geom = scene.body_by_geom
@@ -99,6 +126,8 @@ def parse_simulation(scene, config):
             "base_orientation",
             "ground_normal",
             "ground_offset",
+            "ground_torsional_patch_radius",
+            "ground_min_torsional_patch_radius",
         )
     }
     world = array_values(world, "gravity", "base_position", "base_orientation", "ground_normal")
@@ -111,6 +140,6 @@ def parse_simulation(scene, config):
             "contact_response_mode": config["contact_response_mode"],
         },
         "collision": config["collision"],
-        "initial_state": initial_state_values(scene.hand_joint_names, config),
+        "initial_state": initial_state,
     }
     return inputs, physical_link_ids, tuple(dof_names)

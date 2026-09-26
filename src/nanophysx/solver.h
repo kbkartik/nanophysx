@@ -348,7 +348,7 @@ inline void solvePGSFrictionAnchor(
 			const Vec3 velocity = relativeContactVelocityWorld(sim, bodies[0], bodies[1], pointA, pointB);
 			float delta = 0.0f;
 			if (response > sim.settings.minEffectiveInverseMass) {
-				delta = -(dot(velocity, tangent) + bias) / (response + group.cfm);
+				delta = -sim.settings.pgsContactBaumgarte * (dot(velocity, tangent) + bias) / (response + group.cfm);
 			}
 			const float proposed = oldImpulse + delta;
 			group.frictionBroken[a] = group.frictionBroken[a] || std::abs(proposed) > staticLimit;
@@ -368,13 +368,14 @@ inline void solvePGSFrictionAnchor(
 // TGS corrects anchor drift and limits the combined tangent impulse magnitude.
 inline void solveTGSFrictionAnchor(
 	Simulation& sim, ContactConstraint& group, int a, float staticLimit, float dynamicLimit) {
+	group.frictionBroken[a] = false;
 	const auto bodies = contactConstraintBodies(sim, group);
 	const SolverData& state = sim.scratch.solver;
 	const float contactScale = state.tgsContactScale;
 	const Vec3 pointA = tgsBodyWorldPoint(bodies[0], group.frictionLocalA[a], state);
 	const Vec3 pointB = tgsBodyWorldPoint(bodies[1], group.frictionLocalB[a], state);
 	const Vec3 anchorError = pointA - pointB;
-	const float biasScale = sim.settings.frictionAnchorBiasFactor * contactScale / state.substepDt;
+	const float biasScale = sim.settings.frictionAnchorBiasFactor / state.substepDt;
 	const Vec3 relativeVelocity = relativeContactVelocityWorld(
 		sim, bodies[0], bodies[1], group.frictionPointAWorld[a], group.frictionPointBWorld[a]);
 	const float response0 = group.frictionResponse0[a];
@@ -414,6 +415,35 @@ inline void solveTGSFrictionAnchor(
 		group.frictionJointResponse[a]);
 }
 
+// Twist opposes relative spin without positional bias or a linear impulse.
+inline void solveTorsionalFriction(Simulation& sim, ContactConstraint& group, float staticLimit, float dynamicLimit) {
+	if (group.torsionalFrictionScale == 0.0f || group.torsionalResponse <= sim.settings.minEffectiveInverseMass)
+		return;
+	const auto bodies = contactConstraintBodies(sim, group);
+	const float velocity = dot(
+		group.torsionalAxisWorld, bodyAngularVelocityWorld(sim, bodies[0]) - bodyAngularVelocityWorld(sim, bodies[1]));
+	const float proposed =
+		group.torsionalImpulse - sim.scratch.solver.tgsContactScale * velocity / (group.torsionalResponse + group.cfm);
+	staticLimit *= group.torsionalFrictionScale;
+	dynamicLimit *= group.torsionalFrictionScale;
+	group.frictionBroken[0] = group.frictionBroken[0] || std::abs(proposed) > staticLimit;
+	const float impulse = clampFrictionImpulse(proposed, staticLimit, dynamicLimit);
+	const float delta = impulse - group.torsionalImpulse;
+	group.torsionalImpulse = impulse;
+	for (int i = 0; i < jointCount(sim.model); ++i)
+		setJointVelocity(sim, i, sim.data.qd(i) + group.torsionalJointResponse(i) * delta);
+	for (int side = 0; side < 2; ++side) {
+		if (bodies[side] == jointCount(sim.model)) {
+			sim.data.rigidAngularMomentumWorld += group.torsionalAxisWorld * (side == 0 ? delta : -delta);
+			updateRigidBodyVelocities(sim);
+		} else if (bodies[side] >= 0) {
+			sim.scratch.dynamics.linkForceImpulse[bodies[side]].tail<3>() -=
+				rotate(sim.derived_data.linkPoseWorld[bodies[side]].q.conjugate(),
+					group.torsionalAxisWorld * (side == 0 ? delta : -delta));
+		}
+	}
+}
+
 // Both solvers visit the prepared patch list. Sum normal support once per patch.
 inline void solveContactGroups(Simulation& sim, ContactSolveGroup solveGroup, bool velocityIteration) {
 	for (ContactConstraint& group : sim.scratch.constraints.contacts) {
@@ -438,6 +468,7 @@ inline void solveContactGroups(Simulation& sim, ContactSolveGroup solveGroup, bo
 				solvePGSFrictionAnchor(sim, group, a, support, staticLimit, dynamicLimit);
 			}
 		}
+		solveTorsionalFriction(sim, group, staticLimit, dynamicLimit);
 	}
 }
 
@@ -502,6 +533,7 @@ inline void solveTGSConstraints(Simulation& sim) {
 		solveConstraintIteration(sim, true);
 	}
 	finishContactFrame(sim);
+	updateLinkIncomingJointForces(sim);
 	addConstraintAccelerations(sim, state.velocityBeforeConstraints);
 	sim.data.q = state.temporalQ;
 	updateArticulationKinematics(sim);
@@ -540,6 +572,7 @@ inline void solvePGSConstraints(Simulation& sim) {
 		solveConstraintIteration(sim, true);
 	}
 	finishContactFrame(sim);
+	updateLinkIncomingJointForces(sim);
 	addConstraintAccelerations(sim, state.velocityBeforeConstraints);
 }
 

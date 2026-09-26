@@ -104,6 +104,24 @@ loads it through the deliberately task-scoped translator in `src/nanosim/mjcf.py
 solver and contact settings before constructing the native backend objects. The
 physics engine remains independent of XML parsing and hidden task tuning.
 
+The six-axis readout is `sim.link_incoming_joint_force(link_id)`, or
+`nanophysx::linkIncomingJointForce(sim, linkId)` in C++. It returns
+`[Fx, Fy, Fz, Tx, Ty, Tz]` in N and Nm: the parent-on-child wrench at the incoming
+joint origin, expressed in child axes. It includes gravity, inertia, and contact
+loads, including sliding and torsional friction. Both PGS and TGS support the
+readout; torsional friction itself remains TGS-only. Values describe the latest
+physics step and are zero after reset.
+
+`environment.model.fixed_joint_sensor_bodies` selects rigid sensor attachments.
+The task enables `index_distal` and `thumb_distal`, retaining each entire capsule's
+mass and collider downstream of its fixed attachment at the distal joint origin.
+The eight actions and policy observations are unchanged. For an existing task
+environment, read the index fingertip with
+`env.sim.link_incoming_joint_force(env.contact_sensor_link_ids[0])`.
+Saved run configurations created before this field need it added under
+`environment.model`: use `[]` to retain their original topology, or
+`[index_distal, thumb_distal]` to enable the attachments.
+
 ## Install and verify the engine
 
 ```sh
@@ -124,7 +142,7 @@ The task is to pinch the cube between the index finger and thumb, lift its cente
 contacting for 2.5 seconds, as measured at consecutive control steps. Total orientation error,
 including twist, must stay below 1 degree at each control step; a violation fails the episode. Losing lift
 or either contact resets the hold timer. Horizontal displacement from reset receives only a
-reward penalty, latched after the first 3 mm lift. Completing the continuous hold succeeds.
+reward penalty, active from the first lift. Completing the continuous hold succeeds.
 In `tasks/nanophysx_pinch_lift/rl_config.yaml`, `observation` defines normalization and `action`
 defines decimation and residual scaling. `termination` groups success, failure, and timeout
 settings; termination and truncation remain distinct outputs. `reward` defines reward weights,

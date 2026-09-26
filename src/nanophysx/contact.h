@@ -76,8 +76,8 @@ inline void setContactMaterial(Contact& contact, const Model& model, int bodyA, 
 		a.frictionCombineMode, bodyB < 0 ? model.groundFrictionCombineMode : model.bodies[bodyB].frictionCombineMode);
 	const MaterialCombineMode restitutionMode = combineMaterialMode(a.restitutionCombineMode,
 		bodyB < 0 ? model.groundRestitutionCombineMode : model.bodies[bodyB].restitutionCombineMode);
-	contact.muDynamic = combineMaterialValue(a.dynamicFriction, dynamicB, frictionMode);
-	contact.muStatic = combineMaterialValue(a.staticFriction, staticB, frictionMode);
+	contact.muDynamic = std::max(combineMaterialValue(a.dynamicFriction, dynamicB, frictionMode), 0.0f);
+	contact.muStatic = std::max(combineMaterialValue(a.staticFriction, staticB, frictionMode), contact.muDynamic);
 	contact.restitution = combineMaterialValue(a.restitution, restitutionB, restitutionMode);
 }
 
@@ -302,10 +302,62 @@ inline void prepareNormalConstraints(Simulation& sim) {
 	}
 }
 
+// PhysX TGS uses the deepest geometric penetration and the larger radius of each pair.
+inline void prepareTorsionalFriction(Simulation& sim, ContactConstraint& group) {
+	group.torsionalFrictionScale = 0.0f;
+	group.torsionalImpulse = 0.0f;
+	if (sim.settings.solverType != SolverType::TGS || contactConstraintPatch(sim, group).anchorCount != 1
+		|| group.contactIndices.empty())
+		return;
+	const auto bodies = contactConstraintBodies(sim, group);
+	float radius = 0.0f, minRadius = 0.0f, penetration = 0.0f;
+	for (int body : bodies) {
+		radius = std::max(
+			radius, body < 0 ? sim.model.groundTorsionalPatchRadius : sim.model.bodies[body].torsionalPatchRadius);
+		minRadius = std::max(minRadius,
+			body < 0 ? sim.model.groundMinTorsionalPatchRadius : sim.model.bodies[body].minTorsionalPatchRadius);
+	}
+	if (radius == 0.0f && minRadius == 0.0f)
+		return;
+	for (int index : group.contactIndices)
+		penetration = std::max(penetration, -sim.collision.contacts[index].separation);
+	group.torsionalFrictionScale = std::max(minRadius, std::sqrt(penetration * radius));
+	if (group.torsionalFrictionScale == 0.0f)
+		return;
+	group.torsionalAxisWorld =
+		normalizedOrZero(bodyWorldVector(sim, bodies[0], contactConstraintPatch(sim, group).normalLocalA),
+			sim.settings.minNormalizedVectorSquaredNorm);
+	group.torsionalResponse = 0.0f;
+	group.torsionalJointResponse.setZero(jointCount(sim.model));
+	for (int side = 0; side < 2; ++side) {
+		const int body = bodies[side];
+		if (body < 0)
+			continue;
+		const Vec3 torque = group.torsionalAxisWorld * (side == 0 ? 1.0f : -1.0f);
+		if (body == jointCount(sim.model)) {
+			group.torsionalResponse += dot(torque, sim.derived_data.rigidInverseInertiaWorld * torque);
+		} else {
+			const Vec3 torqueLocal = bodyLocalVector(sim, body, torque);
+			const SpatialVec impulse = makeSpatialForce(Vec3::Zero(), torqueLocal);
+			SpatialVec response;
+			if (sim.settings.contactResponseMode == ContactResponseMode::ImpulseResponseBasis) {
+				response = cachedImpulseResponseLocal(sim, body, impulse);
+				group.torsionalJointResponse += sim.scratch.dynamics.impulseJointResponseBasis[body] * impulse;
+			} else {
+				articulationImpulseResponseLocal(sim, body, impulse);
+				response = sim.scratch.dynamics.impulseLinkDeltaVelocities[body];
+				group.torsionalJointResponse += sim.scratch.dynamics.impulseJointDeltaVelocity;
+			}
+			group.torsionalResponse += dot(torqueLocal, spatialMotionAngular(response));
+		}
+	}
+}
+
 // Normal warm starting has finished before this prepares any friction anchor.
 inline void prepareFrictionConstraints(Simulation& sim) {
 	const auto& settings = sim.settings;
 	for (ContactConstraint& group : sim.scratch.constraints.contacts) {
+		prepareTorsionalFriction(sim, group);
 		const CachedFrictionPatch& patch = contactConstraintPatch(sim, group);
 		if (patch.anchorCount == 0) {
 			continue;

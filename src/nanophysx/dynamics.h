@@ -195,6 +195,7 @@ inline void forwardDynamicsABA(Simulation& sim) {
 	scratch.coriolis.resize(count);
 	scratch.jointForce.setZero(count);
 	scratch.linkAcceleration.resize(count);
+	scratch.linkForceImpulse.resize(count);
 	for (int i = 0; i < count; ++i) {
 		const Joint& joint = model.joints[i];
 		const Body& body = model.bodies[i];
@@ -210,6 +211,7 @@ inline void forwardDynamicsABA(Simulation& sim) {
 		const Vec3 gravityInLink = rotate(derived_data.linkPoseWorld[i].q.conjugate(), model.gravity);
 		scratch.biasForce[i] = spatialZeroAccelerationForceAtComFrame(
 			body.mass, gravityInLink, derived_data.linkTwistLocal[i], body.inertiaBody);
+		scratch.linkForceImpulse[i] = scratch.biasForce[i];
 	}
 	for (int i = count - 1; i >= 0; --i) {
 		const Joint& joint = model.joints[i];
@@ -239,6 +241,27 @@ inline void forwardDynamicsABA(Simulation& sim) {
 		setJointAcceleration(sim, i, acceleration);
 		const SpatialVec jointAcceleration = derived_data.motionSubspace[i] * acceleration;
 		scratch.linkAcceleration[i] = parentAcceleration + scratch.coriolis[i] + jointAcceleration;
+		scratch.linkForceImpulse[i] =
+			(derived_data.linkInertia[i] * scratch.linkAcceleration[i] + scratch.linkForceImpulse[i])
+			* sim.settings.physicsDt;
+	}
+}
+
+// Newton-Euler balance, including solver velocity changes and external contact impulses.
+inline void updateLinkIncomingJointForces(Simulation& sim) {
+	Dynamics& scratch = sim.scratch.dynamics;
+	const DerivedData& derived = sim.derived_data;
+	linkTwistsFromJointVelocities(
+		sim, sim.data.qd - sim.scratch.solver.velocityBeforeConstraints, scratch.impulseLinkTwists);
+	for (int i = 0; i < jointCount(sim.model); ++i)
+		scratch.linkForceImpulse[i] += derived.linkInertia[i] * scratch.impulseLinkTwists[i];
+	for (int i = jointCount(sim.model) - 1; i >= 0; --i) {
+		const int parent = sim.model.joints[i].parentBody;
+		if (parent >= 0)
+			scratch.linkForceImpulse[parent] += derived.childToParentForce[i] * scratch.linkForceImpulse[i];
+		const SpatialVec force = scratch.linkForceImpulse[i] / sim.settings.physicsDt;
+		sim.data.linkIncomingJointForceWorld[i] = makeSpatialForce(
+			rotate(derived.linkPoseWorld[i].q, force.head<3>()), rotate(derived.linkPoseWorld[i].q, force.tail<3>()));
 	}
 }
 
@@ -497,6 +520,15 @@ inline Vec3 articulationLinkPointVelocityWorld(const Simulation& sim, int linkId
 	return linearWorld + cross(angularWorld, r);
 }
 
+inline Vec3 bodyAngularVelocityWorld(const Simulation& sim, int body) {
+	if (body < 0)
+		return Vec3::Zero();
+	if (body == jointCount(sim.model))
+		return sim.derived_data.rigidAngularVelocityWorld;
+	return rotate(
+		sim.derived_data.linkPoseWorld[body].q, spatialMotionAngular(articulationLinkVelocityLocal(sim, body)));
+}
+
 inline Vec3 bodyPointVelocityWorld(const Simulation& sim, int body, const Vec3& pointWorld) {
 	if (body < 0)
 		return Vec3::Zero();
@@ -525,17 +557,18 @@ inline void applyBodyImpulse(Simulation& sim,
 		applyRigidBodyImpulse(sim, impulseWorld, r);
 		return;
 	}
-	if (sim.settings.contactResponseMode == ContactResponseMode::KMatrix) {
-		// Point J already includes the lever arm and acts on the world impulse.
-		applyImpulseToJointVelocities(sim, pointJointResponse, makeSpatialForce(impulseWorld, Vec3::Zero()));
-		return;
-	}
 	const Transform3& pose = sim.derived_data.linkPoseWorld[body];
 	const Mat3 worldToLinkR = quatToMat3(pose.q.conjugate());
 	const Vec3 worldOriginToLinkOriginInLink = worldToLinkR * (pose.p - pointWorld);
 	const SpatialVec impulseInWorld = makeSpatialForce(impulseWorld, Vec3::Zero());
 	const SpatialMat spatialTransWorldToLink = getSpatialTransformationMat(worldToLinkR, worldOriginToLinkOriginInLink);
 	const SpatialVec impulseInLink = spatialTransWorldToLink * impulseInWorld;
+	sim.scratch.dynamics.linkForceImpulse[body] -= impulseInLink;
+	if (sim.settings.contactResponseMode == ContactResponseMode::KMatrix) {
+		// Point J already includes the lever arm and acts on the world impulse.
+		applyImpulseToJointVelocities(sim, pointJointResponse, impulseInWorld);
+		return;
+	}
 	// Link Jk acts on the six-component local spatial impulse.
 	applyImpulseToJointVelocities(sim, sim.scratch.dynamics.impulseJointResponseBasis[body], impulseInLink);
 }

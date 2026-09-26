@@ -71,6 +71,9 @@ inline void appendLocalPoint(const Body& shape,
 	Collision& collision) {
 	const Vec3 surfacePoint = transformPoint(bodyPose, localPoint) - normal * shape.margin;
 	const float separation = dot(surfacePoint, normal) - offset;
+	if (separation >= contactDistance) {
+		return;
+	}
 	const Vec3 groundPoint = surfacePoint - normal * separation;
 	appendContactCandidate(collision, surfacePoint, groundPoint, normal, contactDistance);
 }
@@ -278,6 +281,14 @@ inline bool solveClosestAffinePoint(const SolverSettings& settings,
 		}
 	}
 
+	// Remove edge length from the determinant tests and the coordinate solve.
+	const float gramScale = gram.diagonal().maxCoeff();
+	if (gramScale == 0.0f) {
+		return false;
+	}
+	gram /= gramScale;
+	rhs /= gramScale;
+
 	Vec3 coordinates = Vec3::Zero();
 	if (count == 2) {
 		if (gram(0, 0) <= settings.minMatrixDeterminant) {
@@ -286,14 +297,14 @@ inline bool solveClosestAffinePoint(const SolverSettings& settings,
 		coordinates(0) = rhs(0) / gram(0, 0);
 	} else if (count == 3) {
 		const float determinant = gram(0, 0) * gram(1, 1) - gram(0, 1) * gram(1, 0);
-		if (std::abs(determinant) <= settings.minMatrixDeterminant) {
+		if (determinant <= settings.minMatrixDeterminant) {
 			return false;
 		}
 		coordinates(0) = (rhs(0) * gram(1, 1) - gram(0, 1) * rhs(1)) / determinant;
 		coordinates(1) = (gram(0, 0) * rhs(1) - rhs(0) * gram(1, 0)) / determinant;
 	} else {
 		const float determinant = gram.determinant();
-		if (std::abs(determinant) <= settings.minMatrixDeterminant) {
+		if (determinant <= settings.minMatrixDeterminant) {
 			return false;
 		}
 		coordinates = gram.inverse() * rhs;
@@ -408,7 +419,8 @@ inline void computeGjkDistance(const SolverSettings& settings,
 
 	for (int iteration = 0; iteration < collision.gjkMaxIterations; ++iteration) {
 		const float distanceSquared = closest.squaredNorm();
-		if (distanceSquared <= collision.convexDistanceTolerance * collision.convexDistanceTolerance) {
+		if (distanceSquared <= collision.convexDistanceTolerance * collision.convexDistanceTolerance
+			|| collision.simplexCount == static_cast<int>(collision.simplexPoint.size())) {
 			break;
 		}
 
@@ -435,7 +447,10 @@ inline void computeGjkDistance(const SolverSettings& settings,
 	}
 
 	computeGjkWitnessPoints(collision);
-	collision.gjkDistance = (collision.gjkPointAWorld - collision.gjkPointBWorld).norm();
+	// A full reduced tetrahedron encloses the origin despite witness roundoff.
+	collision.gjkDistance = collision.simplexCount == static_cast<int>(collision.simplexPoint.size())
+		? 0.0f
+		: (collision.gjkPointAWorld - collision.gjkPointBWorld).norm();
 }
 
 // EPA: initial polytope, face expansion and core penetration.
@@ -452,10 +467,15 @@ inline bool tetrahedronContainsOrigin(const SolverSettings& settings,
 	basis.col(0) = vertices[b] - vertices[a];
 	basis.col(1) = vertices[c] - vertices[a];
 	basis.col(2) = vertices[d] - vertices[a];
+	const float lengthScale = std::max({basis.col(0).norm(), basis.col(1).norm(), basis.col(2).norm()});
+	if (lengthScale == 0.0f) {
+		return false;
+	}
+	basis /= lengthScale;
 	if (std::abs(basis.determinant()) <= settings.minMatrixDeterminant) {
 		return false;
 	}
-	const Vec3 coordinates = basis.inverse() * -vertices[a];
+	const Vec3 coordinates = basis.inverse() * (-vertices[a] / lengthScale);
 	const float weightA = 1.0f - coordinates.x() - coordinates.y() - coordinates.z();
 	minimumWeight = std::min(std::min(weightA, coordinates.x()), std::min(coordinates.y(), coordinates.z()));
 	return minimumWeight >= -collision.convexFaceTolerance;
@@ -585,9 +605,10 @@ inline void writeEpaWitness(const SolverSettings& settings,
 	const float d20 = dot(v2, v0);
 	const float d21 = dot(v2, v1);
 	const float denominator = d00 * d11 - d01 * d01;
+	const float gramScale = std::max(d00, d11);
 	float weightB = 0.0f;
 	float weightC = 0.0f;
-	if (std::abs(denominator) > settings.minMatrixDeterminant) {
+	if (denominator > settings.minMatrixDeterminant * gramScale * gramScale) {
 		weightB = (d11 * d20 - d01 * d21) / denominator;
 		weightC = (d00 * d21 - d01 * d20) / denominator;
 	}
@@ -611,9 +632,13 @@ inline void writeEpaWitness(const SolverSettings& settings,
 // Keep the three face arrays aligned when adding a valid triangle.
 inline void appendEpaFace(Collision& collision, int a, int b, int c) {
 	const auto& vertices = collision.epaPoint;
-	Vec3 normal = cross(vertices[b] - vertices[a], vertices[c] - vertices[a]);
+	const Vec3 edge0 = vertices[b] - vertices[a];
+	const Vec3 edge1 = vertices[c] - vertices[a];
+	Vec3 normal = cross(edge0, edge1);
 	const float lengthSquared = normal.squaredNorm();
-	if (lengthSquared <= collision.convexDistanceTolerance * collision.convexDistanceTolerance) {
+	const float edgeLengthSquared =
+		std::max({edge0.squaredNorm(), edge1.squaredNorm(), (vertices[c] - vertices[b]).squaredNorm()});
+	if (lengthSquared <= collision.convexDistanceTolerance * collision.convexDistanceTolerance * edgeLengthSquared) {
 		return;
 	}
 	normal /= std::sqrt(lengthSquared);

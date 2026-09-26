@@ -59,6 +59,8 @@ struct Body {
 	float margin = 0.0f;
 	float contactOffset = {};
 	float restOffset = 0.0f;
+	float torsionalPatchRadius = 0.0f;
+	float minTorsionalPatchRadius = 0.0f;
 
 	// Surface inputs. Contact holds the combined values for a touching pair.
 	float staticFriction = {};
@@ -112,6 +114,8 @@ struct Model {
 	// Ground plane and surface inputs. Ground has no entry in bodies.
 	Vec3 groundNormal;
 	float groundOffset;
+	float groundTorsionalPatchRadius = 0.0f;
+	float groundMinTorsionalPatchRadius = 0.0f;
 	float groundStaticFriction;
 	float groundDynamicFriction;
 	float groundRestitution;
@@ -153,6 +157,7 @@ struct SolverSettings {
 	float minJointInertia;
 	// Shared by geometry, dynamics or normalization helpers. Keep one source.
 	float minNormalizedVectorSquaredNorm;
+	// Relative determinant cutoff after accounting for geometry size.
 	float minMatrixDeterminant;
 };
 
@@ -254,6 +259,8 @@ struct Data {
 	// Reported acceleration includes constraint effects. Contacts are result snapshots.
 	Eigen::VectorXf qdd;
 	std::vector<Contact> contacts;
+	// Parent-on-child wrench in world axes, about each link COM, from the last step.
+	std::vector<SpatialVec> linkIncomingJointForceWorld;
 };
 
 struct DerivedData {
@@ -296,6 +303,7 @@ struct Dynamics {
 	std::vector<SpatialVec> coriolis;
 	Eigen::VectorXf jointForce;
 	std::vector<SpatialVec> linkAcceleration;
+	std::vector<SpatialVec> linkForceImpulse;
 
 	// Reused per impulse request. Serial recovery leaves downstream responses zero.
 	std::vector<SpatialVec> impulseArticulated;
@@ -428,6 +436,13 @@ struct ContactConstraint {
 	std::array<Vec3, 2> frictionLocalA = {Vec3::Zero(), Vec3::Zero()};
 	std::array<Vec3, 2> frictionLocalB = {Vec3::Zero(), Vec3::Zero()};
 	std::array<bool, 2> frictionBroken;
+
+	// TGS twist row for a single anchor. Impulse starts at zero each step.
+	Vec3 torsionalAxisWorld;
+	float torsionalFrictionScale = 0.0f;
+	float torsionalResponse;
+	float torsionalImpulse;
+	Eigen::VectorXf torsionalJointResponse;
 };
 
 struct JointConstraint {

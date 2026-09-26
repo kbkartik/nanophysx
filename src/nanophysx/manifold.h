@@ -265,6 +265,8 @@ inline void appendStillValidCachedContacts(Simulation& sim) {
 	// that are still close enough to help manifold stability.
 	for (int manifoldIndex = 0; manifoldIndex < static_cast<int>(sim.data.manifolds.size()); ++manifoldIndex) {
 		ContactManifold& manifold = sim.data.manifolds[manifoldIndex];
+		const float contactDistance = sim.model.bodies[manifold.bodyA].contactOffset
+			+ (manifold.bodyB < 0 ? 0.0f : sim.model.bodies[manifold.bodyB].contactOffset);
 		for (int pointIndex = 0; pointIndex < static_cast<int>(manifold.points.size()); ++pointIndex) {
 			CachedContactPoint& point = manifold.points[pointIndex];
 			// Generated contacts were processed first. If one already claimed
@@ -275,7 +277,9 @@ inline void appendStillValidCachedContacts(Simulation& sim) {
 
 			Contact contact;
 			if (refreshCachedContactPoint(sim, manifoldIndex, pointIndex, contact)) {
-				sim.collision.contacts.push_back(contact);
+				if (contact.separation <= contactDistance) {
+					sim.collision.contacts.push_back(contact);
+				}
 			} else {
 				point.normalImpulse = 0.0f;
 			}

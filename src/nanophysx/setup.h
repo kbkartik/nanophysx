@@ -127,6 +127,7 @@ inline StepStatus Simulation::reset(InitialState initialState) {
 	}
 	data.qdd.setZero(jointCount(model));
 	data.tau.setZero(jointCount(model));
+	data.linkIncomingJointForceWorld.assign(jointCount(model), SpatialVec::Zero());
 	scratch = ScratchData{};
 	updateArticulationKinematics(*this);
 	updateRigidBodyPose(*this);

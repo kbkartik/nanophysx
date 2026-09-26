@@ -4,9 +4,84 @@ import numpy as np
 from pinch_lift_env import NanoPinchLiftEnv
 
 
+class TaskBatch:
+    """Batch task math while sharing the scalar environment calculations."""
+
+    def __init__(self, environments):
+        self.environments = environments
+        self.accumulated_actions = np.stack([env.accumulated_action for env in environments])
+        self.force_samples = np.stack([env.normal_force_samples_w for env in environments])
+        self.observations = np.stack([env.last_observation for env in environments])
+        for index, environment in enumerate(environments):
+            environment.accumulated_action = self.accumulated_actions[index]
+            environment.normal_force_samples_w = self.force_samples[index]
+
+    def reset(self, index, seed=None):
+        environment = self.environments[index]
+        self.observations[index], _ = environment.reset(seed=seed)
+        self.accumulated_actions[index] = environment.accumulated_action
+        environment.accumulated_action = self.accumulated_actions[index]
+
+    def step(self, actions):
+        environment = self.environments[0]
+        config = environment.config
+        actions = np.clip(actions, -1.0, 1.0)
+        self.accumulated_actions[:] = np.clip(
+            self.accumulated_actions + config["action"]["residual_action_coefficient"] * actions,
+            -1.0,
+            1.0,
+        )
+        lower = environment.sim.joint_position_lower
+        span = environment.sim.joint_position_upper - lower
+        targets = lower + 0.5 * (self.accumulated_actions + 1.0) * span
+        failed_physics = np.array(
+            [env.advance(target) for env, target in zip(self.environments, targets)]
+        )
+        state = [np.stack(parts) for parts in zip(*(env.state() for env in self.environments))]
+        steps = np.array([env.episode_step for env in self.environments], dtype=np.float32)
+        forces = self.force_samples.mean(axis=1)
+        observations = environment.observe(state, steps, forces, self.accumulated_actions)
+        failed_observation = ~np.isfinite(observations).all(axis=1)
+        for index in np.flatnonzero(failed_observation & ~failed_physics):
+            self.environments[index].episode["failure_reason"] = "non_finite_state"
+        failed = failed_physics | failed_observation
+        observations[failed] = self.observations[failed]
+        self.observations[:] = observations
+        episode = {
+            name: np.array([env.episode[name] for env in self.environments])
+            for name in (
+                "lift_height",
+                "cube_xy_displacement",
+                "orientation_error_deg",
+                "bilateral_contact",
+                "horizontal_penalty_active",
+                "is_success",
+                "failure_reason",
+            )
+        }
+        holding = np.array([env.hold_start_step is not None for env in self.environments])
+        elapsed = np.float32(environment.sim.physics_dt) * config["action"]["decimation"]
+        terms = environment.calculate_rewards(actions, elapsed, forces, episode, holding)
+        for values in terms.values():
+            values[failed_physics] = 0.0
+        terms["failure_penalty"][failed_physics] = -np.float32(config["reward"]["failure_penalty"])
+        terms["total"][failed_physics] = terms["failure_penalty"][failed_physics]
+        terminations = (episode["failure_reason"] != "none") | episode["is_success"]
+        truncations = ~terminations & (steps >= config["termination"]["episode_length_steps"])
+        return (
+            self.observations,
+            terms["total"],
+            terminations,
+            truncations,
+            np.linalg.norm(forces, axis=2),
+            np.column_stack(list(terms.values())),
+        )
+
+
 def run_shard(connection, config, start, count):
     environments = [NanoPinchLiftEnv(config) for _ in range(count)]
     environment = environments[0]
+    task = TaskBatch(environments)
     connection.send(
         (
             environment.observation_space,
@@ -14,10 +89,7 @@ def run_shard(connection, config, start, count):
             tuple(environment.reward_terms),
         )
     )
-    observations = np.zeros((count, *environment.observation_space.shape), dtype=np.float32)
-    rewards = np.zeros(count, dtype=np.float32)
-    terminations = np.zeros(count, dtype=np.bool_)
-    truncations = np.zeros(count, dtype=np.bool_)
+    observations = task.observations
     running_returns = np.zeros(count, dtype=np.float32)
     running_lengths = np.zeros(count, dtype=np.int32)
     info = {
@@ -39,39 +111,31 @@ def run_shard(connection, config, start, count):
         if command == "reset":
             running_returns.fill(0.0)
             running_lengths.fill(0)
-            for index, environment in enumerate(environments):
-                observations[index], _ = environment.reset(seed=payload + start + index)
+            for index in range(count):
+                task.reset(index, seed=payload + start + index)
             connection.send(observations)
         else:
-            for index, environment in enumerate(environments):
-                observation, reward, terminated, truncated, result = environment.step(
-                    payload[index]
-                )
-                observations[index] = observation
-                rewards[index] = reward
-                terminations[index] = terminated
-                truncations[index] = truncated
-                running_returns[index] += reward
-                running_lengths[index] += 1
-                finished = terminated or truncated
-                info["finished"][index] = finished
-                info["episode_return"][index] = running_returns[index]
-                info["episode_length"][index] = running_lengths[index]
-                for name in ("is_success", "contact_force_magnitudes"):
-                    info[name][index] = result[name]
-                info["reward_terms"][index] = list(result["reward_terms"].values())
-                if finished:
-                    # Copy terminal measurements before reset clears the environment buffers.
-                    info["final_observation"][index] = observation
-                    observations[index], _ = environment.reset()
-                    running_returns[index] = 0.0
-                    running_lengths[index] = 0
+            observations, rewards, terminations, truncations, magnitudes, terms = task.step(payload)
+            running_returns += rewards
+            running_lengths += 1
+            info["finished"][:] = terminations | truncations
+            info["episode_return"][:] = running_returns
+            info["episode_length"][:] = running_lengths
+            info["is_success"][:] = [env.episode["is_success"] for env in environments]
+            info["contact_force_magnitudes"][:] = magnitudes
+            info["reward_terms"][:] = terms
+            for index in np.flatnonzero(info["finished"]):
+                # Copy terminal measurements before reset clears the environment buffers.
+                info["final_observation"][index] = observations[index]
+                task.reset(index)
+                running_returns[index] = 0.0
+                running_lengths[index] = 0
             connection.send((observations, rewards, terminations, truncations, info))
     connection.close()
 
 
 class ParallelEnv:
-    """Run the scalar task in processes, with one decimation block per environment step."""
+    """Run physics in processes and batch task calculations within each worker."""
 
     def __init__(self, config, num_envs, num_workers):
         context = multiprocessing.get_context("spawn")
