@@ -37,7 +37,7 @@ inline void appendContactCandidate(
 	candidate.pointBWorld = pointB;
 	candidate.normalWorld = normal;
 	candidate.separation = dot(pointA - pointB, normal);
-	if (candidate.separation > contactDistance + collision.convexFaceTolerance) {
+	if (candidate.separation > contactDistance) {
 		return;
 	}
 	for (const Contact& existing : collision.candidates) {
@@ -49,14 +49,6 @@ inline void appendContactCandidate(
 		}
 	}
 	collision.candidates.push_back(candidate);
-}
-
-inline void appendSingleWitnessCandidate(Collision& collision, float contactDistance) {
-	appendContactCandidate(collision,
-		collision.witnessPointAWorld,
-		collision.witnessPointBWorld,
-		collision.witnessNormalWorld,
-		contactDistance);
 }
 
 // Ground collision.
@@ -758,7 +750,6 @@ inline void computeConvexWitnessWorld(const SolverSettings& settings,
 	const Body& shapeB,
 	const Transform3& poseB,
 	Collision& collision) {
-	collision.witnessValid = false;
 	computeGjkDistance(settings, shapeA, poseA, shapeB, poseB, collision);
 	if (collision.gjkDistance > collision.convexDistanceTolerance) {
 		collision.witnessNormalWorld = (collision.gjkPointAWorld - collision.gjkPointBWorld) / collision.gjkDistance;
@@ -803,8 +794,7 @@ inline void convexContactFeature(const SolverSettings& settings,
 
 	if (shape.coreType == CollisionShapeType::Segment) {
 		if (std::abs(outwardLocal.z()) < collision.featurePerpendicularThreshold) {
-			normalLocal = normalizedOrZero(
-				Vec3(outwardLocal.x(), outwardLocal.y(), 0.0f), settings.minNormalizedVectorSquaredNorm);
+			normalLocal = outwardLocal;
 			localPoints[0] = Vec3(0.0f, 0.0f, shape.halfLength);
 			localPoints[1] = Vec3(0.0f, 0.0f, -shape.halfLength);
 			collision.featureCount[side] = 2;
@@ -900,10 +890,9 @@ inline void projectedFeaturePolygon(const Collision& collision,
 }
 
 inline void clipProjectedPolygon(Collision& collision) {
-	auto& polygon = collision.polygon;
+	auto& polygon = collision.projectedA;
 	auto& clipped = collision.clippingBuffer;
 	const auto& clipper = collision.projectedB;
-	polygon.swap(collision.projectedA);
 	const int clipperCount = clipper.size();
 	for (int edgeIndex = 0; edgeIndex < clipperCount; ++edgeIndex) {
 		if (polygon.empty()) {
@@ -911,14 +900,15 @@ inline void clipProjectedPolygon(Collision& collision) {
 		}
 		const Eigen::Vector2f edgeStart = clipper[edgeIndex];
 		const Eigen::Vector2f edgeEnd = clipper[(edgeIndex + 1) % clipperCount];
-		const Eigen::Vector2f edge = edgeEnd - edgeStart;
+		const Eigen::Vector2f edge = (edgeEnd - edgeStart).normalized();
 		clipped.clear();
 		Eigen::Vector2f previous = polygon.back();
-		float previousDistance = cross2(edge, previous - edgeStart);
-		bool previousInside = previousDistance >= -collision.convexFaceTolerance;
+		// Measure distance from the boundary shifted outward by the tolerance.
+		float previousDistance = cross2(edge, previous - edgeStart) + collision.convexFaceTolerance;
+		bool previousInside = previousDistance >= 0.0f;
 		for (const Eigen::Vector2f& current : polygon) {
-			const float currentDistance = cross2(edge, current - edgeStart);
-			const bool currentInside = currentDistance >= -collision.convexFaceTolerance;
+			const float currentDistance = cross2(edge, current - edgeStart) + collision.convexFaceTolerance;
+			const bool currentInside = currentDistance >= 0.0f;
 			if (currentInside != previousInside) {
 				const float denominator = previousDistance - currentDistance;
 				const float t = previousDistance / denominator;
@@ -946,10 +936,11 @@ inline bool clipProjectedSegment(const Collision& collision,
 	const int clipperCount = clipper.size();
 	for (int edgeIndex = 0; edgeIndex < clipperCount; ++edgeIndex) {
 		const Eigen::Vector2f edgeStart = clipper[edgeIndex];
-		const Eigen::Vector2f edge = clipper[(edgeIndex + 1) % clipperCount] - edgeStart;
-		const float startDistance = cross2(edge, segmentStart - edgeStart);
-		const float endDistance = cross2(edge, segmentEnd - edgeStart);
-		if (startDistance < -collision.convexFaceTolerance && endDistance < -collision.convexFaceTolerance) {
+		const Eigen::Vector2f edge = (clipper[(edgeIndex + 1) % clipperCount] - edgeStart).normalized();
+		// Measure distance from the boundary shifted outward by the tolerance.
+		const float startDistance = cross2(edge, segmentStart - edgeStart) + collision.convexFaceTolerance;
+		const float endDistance = cross2(edge, segmentEnd - edgeStart) + collision.convexFaceTolerance;
+		if (startDistance < 0.0f && endDistance < 0.0f) {
 			return false;
 		}
 		if ((startDistance < 0.0f) != (endDistance < 0.0f)) {
@@ -973,7 +964,6 @@ inline void clipSegmentFeatures(Collision& collision, float contactDistance) {
 	const float lengthB = directionB.norm();
 	if (lengthA <= collision.convexDistanceTolerance || lengthB <= collision.convexDistanceTolerance
 		|| std::abs(dot(directionA / lengthA, directionB / lengthB)) < collision.segmentParallelThreshold) {
-		appendSingleWitnessCandidate(collision, contactDistance);
 		return;
 	}
 
@@ -985,7 +975,6 @@ inline void clipSegmentFeatures(Collision& collision, float contactDistance) {
 	const float overlapMinimum = std::max(std::min(a0, a1), std::min(b0, b1));
 	const float overlapMaximum = std::min(std::max(a0, a1), std::max(b0, b1));
 	if (overlapMinimum > overlapMaximum + collision.convexFaceTolerance) {
-		appendSingleWitnessCandidate(collision, contactDistance);
 		return;
 	}
 
@@ -1017,7 +1006,6 @@ inline Vec3 pointOnFace(const Collision& collision, int side, const Vec3& point)
 
 inline void clipContactFeatures(const SolverSettings& settings, Collision& collision, float contactDistance) {
 	if (collision.featureCount[0] < 2 || collision.featureCount[1] < 2) {
-		appendSingleWitnessCandidate(collision, contactDistance);
 		return;
 	}
 	if (collision.featureCount[0] == 2 && collision.featureCount[1] == 2) {
@@ -1041,7 +1029,6 @@ inline void clipContactFeatures(const SolverSettings& settings, Collision& colli
 		float minimumParameter = 0.0f;
 		float maximumParameter = 1.0f;
 		if (!clipProjectedSegment(collision, start, end, polygon, minimumParameter, maximumParameter)) {
-			appendSingleWitnessCandidate(collision, contactDistance);
 			return;
 		}
 		const std::array<float, 2> parameters = {minimumParameter, maximumParameter};
@@ -1060,12 +1047,7 @@ inline void clipContactFeatures(const SolverSettings& settings, Collision& colli
 	}
 
 	clipProjectedPolygon(collision);
-	const auto& clipped = collision.polygon;
-	if (clipped.empty()) {
-		appendSingleWitnessCandidate(collision, contactDistance);
-		return;
-	}
-	for (const Eigen::Vector2f& point : clipped) {
+	for (const Vec2& point : collision.projectedA) {
 		const Vec3 tangentPoint = tangent0 * point.x() + tangent1 * point.y();
 		const Vec3 pointA = pointOnFace(collision, 0, tangentPoint);
 		const Vec3 pointB = pointOnFace(collision, 1, tangentPoint);
@@ -1096,7 +1078,11 @@ inline void generateConvexContactCandidates(const SolverSettings& settings,
 	const auto startCount = collision.candidates.size();
 	clipContactFeatures(settings, collision, contactDistance);
 	if (collision.candidates.size() == startCount) {
-		appendSingleWitnessCandidate(collision, contactDistance);
+		appendContactCandidate(collision,
+			collision.witnessPointAWorld,
+			collision.witnessPointBWorld,
+			collision.witnessNormalWorld,
+			contactDistance);
 	}
 }
 

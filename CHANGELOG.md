@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-19 - Packaging, contact solvers, and fingertip sensing
+
+- Renamed the Python package from `nanosim` to `sim` and removed `src/controllers/`.
+- Renamed `src/engine/` to `src/nanophysx/` and `tasks/pinch_lift/` to `tasks/nanophysx_pinch_lift/`.
+- Added selectable `k_matrix` and `impulse_response_basis` contact response modes and
+  single-anchor torsional friction to both PGS and TGS.
+- Added six-axis fingertip wrench sensing to the pinch-and-lift task.
+
 ## 2026-08-25 - Repository organization
 
 - Separated the fixed-scope physics engine and public `nanosim` package from the downstream

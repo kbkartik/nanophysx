@@ -104,7 +104,7 @@ inline SpatialMat getSpatialTransformationMat(const Mat3& R, const Vec3& p) {
 }
 
 inline SpatialMat getInverseSpatialTransformationMat(const Mat3& R, const Vec3& p) {
-	// Inverse motion transform X_AB. With nanoSim's [force; torque] ordering,
+	// Inverse motion transform X_AB. With sim's [force; torque] ordering,
 	// this same matrix maps a spatial force at B in B back to A in A.
 	const Mat3 Rt = R.transpose();
 	const Mat3 px = skew(p);

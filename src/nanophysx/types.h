@@ -20,7 +20,7 @@ using SpatialMat = Eigen::Matrix<float, 6, 6>;
 using RowSpatialVec = Eigen::Matrix<float, 1, 6>;
 
 /*
-Frame notation used throughout nanoSim:
+Frame notation used throughout sim:
 - T_AB is the pose of frame B relative to frame A.
 - q_AB and R_AB rotate components from B into A: v_A = R_AB * v_B.
 - p_AB is the vector from A's origin to B's origin, resolved in A.
@@ -41,7 +41,6 @@ enum class CollisionShapeType { Segment, Box };
 enum class MaterialCombineMode { Average, Minimum, Multiply, Maximum };
 enum class SolverType { PGS, TGS };
 enum class ContactResponseMode { KMatrix, ImpulseResponseBasis };
-enum class ContactSolveGroup { Dynamic, Static };
 enum class StepStatus { Ok, NonFiniteState };
 
 struct Body {
@@ -266,6 +265,7 @@ struct Data {
 struct DerivedData {
 	// Model-dependent values. Rebuild when their properties or topology change.
 	bool serialChain;
+	std::vector<int> articulationSolveOrder;
 	std::vector<SpatialVec> motionSubspace;
 	std::vector<Vec3> constraintAxisInChild;
 	std::vector<SpatialMat> linkInertia;
@@ -385,7 +385,6 @@ struct Collision {
 	// Projected polygons are two-dimensional.
 	std::vector<Vec2> projectedA;
 	std::vector<Vec2> projectedB;
-	std::vector<Vec2> polygon;
 	std::vector<Vec2> clippingBuffer;
 };
 
@@ -437,7 +436,7 @@ struct ContactConstraint {
 	std::array<Vec3, 2> frictionLocalB = {Vec3::Zero(), Vec3::Zero()};
 	std::array<bool, 2> frictionBroken;
 
-	// TGS twist row for a single anchor. Impulse starts at zero each step.
+	// Shared twist row for a single anchor. Impulse starts at zero each step.
 	Vec3 torsionalAxisWorld;
 	float torsionalFrictionScale = 0.0f;
 	float torsionalResponse;
@@ -476,6 +475,8 @@ struct JointConstraint {
 
 struct Constraints {
 	std::vector<ContactConstraint> contacts;
+	std::vector<int> externalContactIndices;
+	std::vector<std::vector<int>> groundContactIndicesByBody;
 	std::vector<JointConstraint> joints;
 };
 

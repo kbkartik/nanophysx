@@ -29,7 +29,11 @@ observation:
   angular_velocity_scale: 1.0
   # Contact forces are normalized by 25 N before entering the policy observation.
   contact_force_scale: 0.04
-  # Resolve centimeter-scale drift without clipping or an excessive squared penalty.
+  # Six axis joint wrenches are in world axes at each sensor joint origin.
+  joint_wrench_force_scale: 0.04
+  joint_wrench_torque_scale: 20.0
+  sensor_history_steps: 3
+  # Scale horizontal observations by this distance in meters.
   horizontal_displacement_scale: 0.01
 
 action:
@@ -38,32 +42,30 @@ action:
   residual_action_coefficient: 0.1
 
 termination:
-  # Success and failure terminate; the control-step limit truncates.
+  # All endings are terminal, including the final step. There is no timeout bootstrap.
   episode_length_steps: 500
-  # Minimum center height above reset. There is no upper lift limit.
+  # Height for hold diagnostics and the height observation scale.
   minimum_lift_height: 0.005
-  hold_seconds: 2.5
-  maximum_orientation_error_degrees: 1.0
+  # Terminate at this angle and use it to normalize rotation observations.
+  orientation_failure_degrees: 3.0
+  # End the episode above this drift from the reset position in meters.
+  maximum_horizontal_displacement: 0.005
 
 reward:
-  # Penalize drift from the first lift, avoiding a reward jump at 3 mm.
-  horizontal_penalty_start_height: 0.0
-  # Bilateral contact activation saturates above this normal-force magnitude in N.
-  contact_force_scale: 1.0
-  contact_pinch: 0.5
-  # Partial lift should be less valuable than completing the hold.
-  lift_height: 5.0
-  cube_xy_drift_penalty: 1.5
-  orientation_penalty: 2.0
-  hold: 10.0
-  residual_action_penalty: 0.01
-  step_penalty: 0.25
-  # Awarded only when the continuous hold completes.
-  success_bonus: 40.0
-  failure_penalty: 5.0
+  # Reward per millimeter of current height displacement magnitude while grasped.
+  lift_progress: 10.0
+  # Subtract the current horizontal drift in millimeters.
+  drift_penalty: 5.0
+  # Subtract the current rotation error in degrees.
+  orientation_penalty: 5.0
+  # Reward per millimeter of final height on successful episodes only.
+  final_lift: 20.0
+  # Final success requires positive lift, both contacts, and drift and rotation limits.
+  success_bonus: 100.0
+  failure_penalty: 100.0
 
 environment:
-  solver: pgs  # Required for torsional friction.
+  solver: pgs
   contact_response_mode: k_matrix
   # Timestep, solver tuning and shared numerical safeguards.
   solver_settings:
@@ -138,7 +140,7 @@ environment:
       material: default
       contact_offset: 0.00025
       rest_offset: 0.0
-      # TGS twist friction for single-anchor patches. Both zero disables it.
+      # Twist friction for single-anchor patches. Both zero disables it.
       torsional_patch_radius: 0.0
       min_torsional_patch_radius: 0.0
       max_contact_impulse: 5.0
@@ -159,9 +161,9 @@ environment:
         mass: 0.12
         half_length: 0.009
         radius: 0.0035
-        # Initial estimate from fingertip curvature, with a 0.5 mm effective minimum.
-        torsional_patch_radius: 0.0
-        min_torsional_patch_radius: 0.0
+        # Fingertip curvature with a 0.5 mm effective contact radius minimum.
+        torsional_patch_radius: 0.0035
+        min_torsional_patch_radius: 0.0005
       thumb_metacarpal:
         type: capsule
         mass: 0.22
@@ -177,8 +179,8 @@ environment:
         mass: 0.19
         half_length: 0.0105
         radius: 0.0045
-        torsional_patch_radius: 0.0
-        min_torsional_patch_radius: 0.0
+        torsional_patch_radius: 0.0045
+        min_torsional_patch_radius: 0.0005
       cube:
         type: box
         mass: 0.05
@@ -191,9 +193,9 @@ environment:
       kd: 2.5
       drive_max_force: 2.0
       max_joint_velocity: 12.0
-      static_friction_effort: 0.01
-      dynamic_friction_effort: 0.008
-      viscous_friction_coefficient: 0.001
+      static_friction_effort: 0.02
+      dynamic_friction_effort: 0.016
+      viscous_friction_coefficient: 0.005
       armature: 1.0e-05
     # Joint ranges come from XML unless explicitly overridden here.
     joints:
@@ -250,6 +252,11 @@ environment:
       angular_velocity: [0.0, 0.0, 0.0]
   # Sensor output order is index fingertip, then thumb fingertip.
   contact_sensor_link_names: [index_distal, thumb_distal]
+
+evaluation:
+  # Permit a brief 250 micrometer peak, with at most 50 micrometers in the final hold.
+  maximum_fingertip_penetration: 0.00025
+  maximum_hold_fingertip_penetration: 0.00005
 
 visualization:
   window_size: [1000, 1000]

@@ -13,8 +13,11 @@ namespace nanophysx {
 // Read persistent history without changing it. Solver schedules apply impulses.
 
 // World normal forces and witness positions on the requested link against the free body.
-inline void articulationRigidBodyContacts(
-	const Simulation& sim, int linkId, Eigen::MatrixXf& forces, Eigen::MatrixXf& positions) {
+inline void articulationRigidBodyContacts(const Simulation& sim,
+	int linkId,
+	Eigen::MatrixXf& forces,
+	Eigen::MatrixXf& positions,
+	bool collectPositions = true) {
 	const int rigidBody = jointCount(sim.model);
 	int count = 0;
 	for (const Contact& contact : sim.data.contacts) {
@@ -27,7 +30,9 @@ inline void articulationRigidBodyContacts(
 		}
 	}
 	forces.resize(count, 3);
-	positions.resize(count, 3);
+	if (collectPositions) {
+		positions.resize(count, 3);
+	}
 	int index = 0;
 	for (const Contact& contact : sim.data.contacts) {
 		if (contact.normalImpulse <= 0.0f) {
@@ -41,7 +46,9 @@ inline void articulationRigidBodyContacts(
 		const Vec3 force = (linkIsBodyA ? contact.normalWorld : -contact.normalWorld)
 			* (contact.normalImpulse / sim.settings.physicsDt);
 		forces.row(index) = force.transpose();
-		positions.row(index) = (linkIsBodyA ? contact.pointAWorld : contact.pointBWorld).transpose();
+		if (collectPositions) {
+			positions.row(index) = (linkIsBodyA ? contact.pointAWorld : contact.pointBWorld).transpose();
+		}
 		++index;
 	}
 }
@@ -162,7 +169,17 @@ inline float contactConstraintCfm(const Simulation& sim, const ContactManifold& 
 inline void buildContactConstraints(Simulation& sim) {
 	const auto& manifolds = sim.data.manifolds;
 	const auto& contacts = sim.collision.contacts;
-	auto& groups = sim.scratch.constraints.contacts;
+	Constraints& constraints = sim.scratch.constraints;
+	auto& groups = constraints.contacts;
+	auto& externalContacts = constraints.externalContactIndices;
+	auto& groundContacts = constraints.groundContactIndicesByBody;
+	const int freeBody = jointCount(sim.model);
+	externalContacts.clear();
+	groundContacts.resize(freeBody + 1);
+	for (auto& indices : groundContacts) {
+		indices.clear();
+	}
+	std::size_t freeBodyGroundIndex = 0;
 	int count = 0;
 	for (const ContactManifold& manifold : manifolds) {
 		count += static_cast<int>(manifold.frictionPatches.size());
@@ -172,9 +189,11 @@ inline void buildContactConstraints(Simulation& sim) {
 	int contactIndex = 0;
 	// Manifold preparation sorted contacts into this same patch order.
 	for (int m = 0; m < static_cast<int>(manifolds.size()); ++m) {
-		const float cfm = contactConstraintCfm(sim, manifolds[m]);
-		for (int p = 0; p < static_cast<int>(manifolds[m].frictionPatches.size()); ++p) {
-			ContactConstraint& group = groups[groupIndex++];
+		const ContactManifold& manifold = manifolds[m];
+		const float cfm = contactConstraintCfm(sim, manifold);
+		for (int p = 0; p < static_cast<int>(manifold.frictionPatches.size()); ++p) {
+			const int index = groupIndex++;
+			ContactConstraint& group = groups[index];
 			group.manifoldIndex = m;
 			group.patchIndex = p;
 			group.cfm = cfm;
@@ -183,8 +202,23 @@ inline void buildContactConstraints(Simulation& sim) {
 				&& contacts[contactIndex].patchIndex == p) {
 				group.contactIndices.push_back(contactIndex++);
 			}
+			if (group.contactIndices.empty()) {
+				continue;
+			}
+			if (manifold.bodyA < 0 || manifold.bodyB < 0) {
+				groundContacts[std::max(manifold.bodyA, manifold.bodyB)].push_back(index);
+			} else {
+				externalContacts.push_back(index);
+				if (manifold.bodyA == freeBody || manifold.bodyB == freeBody) {
+					freeBodyGroundIndex = externalContacts.size();
+				}
+			}
 		}
 	}
+	// The free body meets the ground in the external pass after its dynamic contacts.
+	const auto& freeBodyGroundContacts = groundContacts[freeBody];
+	externalContacts.insert(
+		externalContacts.begin() + freeBodyGroundIndex, freeBodyGroundContacts.begin(), freeBodyGroundContacts.end());
 }
 
 inline const CachedFrictionPatch& contactConstraintPatch(const Simulation& sim, const ContactConstraint& group) {
@@ -302,12 +336,11 @@ inline void prepareNormalConstraints(Simulation& sim) {
 	}
 }
 
-// PhysX TGS uses the deepest geometric penetration and the larger radius of each pair.
+// Use the deepest geometric penetration and the larger radius of each pair.
 inline void prepareTorsionalFriction(Simulation& sim, ContactConstraint& group) {
 	group.torsionalFrictionScale = 0.0f;
 	group.torsionalImpulse = 0.0f;
-	if (sim.settings.solverType != SolverType::TGS || contactConstraintPatch(sim, group).anchorCount != 1
-		|| group.contactIndices.empty())
+	if (contactConstraintPatch(sim, group).anchorCount != 1 || group.contactIndices.empty())
 		return;
 	const auto bodies = contactConstraintBodies(sim, group);
 	float radius = 0.0f, minRadius = 0.0f, penetration = 0.0f;

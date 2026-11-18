@@ -1,15 +1,18 @@
-"""Translate the fixed pinch-and-lift MJCF scene into nanophysx.
+"""Validate the fixed pinch-and-lift MJCF scene for nanophysx.
 
-This is deliberately not a general MJCF loader. It supports the elements used by the hand, cube,
-and ground files in tasks/pinch_lift_models.
+This is deliberately not a general MJCF loader. In tasks/pinch_lift_models, pinch_lift.xml
+defines the ground plane and includes hand.xml and cube.xml.
+
+The loader retains the scene topology, joint ranges, and collision pairs. The task's YAML
+configuration supplies physical properties and initial poses.
 
 Frames are right-handed with z up and use meters, kilograms, seconds, and radians. Quaternions are
-stored as (w, x, y, z) and rotate child-frame components into the parent frame. A body position is
+written as (w, x, y, z) and rotate child-frame components into the parent frame. A body position is
 the child origin in its parent frame. A joint position is the anchor from the child origin in the
 child frame, and a joint axis is also child-local. Body, center-of-mass, inertia, and centered-geom
-frames coincide. Capsules use local z and store radius plus cylinder half-length; boxes store half
-extents. MJCF permits the two root joints on one massive body; this translator expands the first
-joint into the virtual link required by nanoSim's one-joint-per-body backend API.
+frames coincide. Capsules use local z and specify radius plus cylinder half-length. Boxes specify half
+extents. MJCF permits the two root joints on one massive body. This loader expands the first
+joint into the virtual link required by sim's one-joint-per-body backend API.
 """
 
 from __future__ import annotations
@@ -22,73 +25,32 @@ from pathlib import Path
 
 import numpy as np
 
-Vector3 = tuple[float, float, float]
-Quaternion = tuple[float, float, float, float]
-Range = tuple[float, float]
-
 
 @dataclass(frozen=True)
 class GeomDescription:
     name: str
     type: str
-    size: tuple[float, ...]
-    mass: float
-
-    @property
-    def capsule_length(self) -> float:
-        if self.type != "capsule":
-            raise ValueError(f"geom {self.name} is not a capsule")
-        return 2.0 * (self.size[0] + self.size[1])
 
 
 @dataclass(frozen=True)
 class JointDescription:
     name: str
     type: str
-    position: Vector3
-    axis: Vector3
-    range: Range | None
-    armature: float
+    range: tuple[float, float] | None
 
 
 @dataclass(frozen=True)
 class BodyDescription:
     name: str
     parent: str | None
-    root_frame: str | None
-    position: Vector3
-    orientation: Quaternion
     joint: JointDescription
     geom: GeomDescription | None
 
 
 @dataclass(frozen=True)
-class ActuatorDescription:
-    name: str
-    joint: str
-    gain: float
-    bias: Vector3
-    control_range: Range
-    force_range: Range
-
-
-@dataclass(frozen=True)
-class ContactDescription:
-    friction: float
-    margin: float
-    gap: float
-
-
-@dataclass(frozen=True)
 class SceneDescription:
-    path: Path
-    timestep: float
-    gravity: Vector3
-    hand_base_position: Vector3
     bodies: tuple[BodyDescription, ...]
     ground: GeomDescription
-    contact: ContactDescription
-    actuators: tuple[ActuatorDescription, ...]
     collision_pairs: tuple[tuple[str, str], ...]
 
     @property
@@ -194,12 +156,10 @@ def _sections(path: Path) -> list[ET.Element]:
     return sections
 
 
-def _parse_joint(element: ET.Element) -> JointDescription:
+def _parse_joint(element):
     if element.tag == "freejoint":
         _check_attributes(element, {"name"})
-        return JointDescription(
-            _required(element, "name"), "free", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), None, 0.0
-        )
+        return JointDescription(_required(element, "name"), "free", None), None
 
     _check_attributes(element, {"name", "type", "pos", "axis", "limited", "range", "armature"})
     if element.get("type") != "hinge":
@@ -210,19 +170,11 @@ def _parse_joint(element: ET.Element) -> JointDescription:
     axis_norm = math.sqrt(sum(component * component for component in axis))
     if axis_norm == 0.0:
         raise ValueError("joint axis must be nonzero")
-    axis = tuple(component / axis_norm for component in axis)
     joint_range = _numbers(_required(element, "range"), 2, "joint range")
     if joint_range[0] > joint_range[1]:
         raise ValueError("joint range lower bound must not exceed its upper bound")
-    armature = _nonnegative(element.get("armature", "0"), "joint armature")
-    return JointDescription(
-        _required(element, "name"),
-        "hinge",
-        position,
-        axis,
-        joint_range,
-        armature,
-    )
+    _nonnegative(element.get("armature", "0"), "joint armature")
+    return JointDescription(_required(element, "name"), "hinge", joint_range), position
 
 
 def _parse_geom(element: ET.Element) -> GeomDescription:
@@ -244,21 +196,17 @@ def _parse_geom(element: ET.Element) -> GeomDescription:
     size = _numbers(_required(element, "size"), size_counts[geom_type], "geom size")
     if any(number <= 0.0 for number in size):
         raise ValueError("geom size must be positive")
-    mass = 0.0 if geom_type == "plane" else _positive(_required(element, "mass"), "geom mass")
+    if geom_type != "plane":
+        _positive(_required(element, "mass"), "geom mass")
     if element.get("contype", "0") != "0" or element.get("conaffinity", "0") != "0":
         raise ValueError("pinch-and-lift geoms must use explicit collision pairs")
-    return GeomDescription(_required(element, "name"), geom_type, size, mass)
+    return GeomDescription(_required(element, "name"), geom_type)
 
 
-def _parse_body(
-    element: ET.Element,
-    parent: str | None,
-    root_frame: str | None,
-    bodies: list[BodyDescription],
-) -> None:
+def _parse_body(element, parent, root_frame, bodies):
     _check_attributes(element, {"name", "pos", "quat"})
     name = _required(element, "name")
-    position = _numbers(element.get("pos", "0 0 0"), 3, "body pos")
+    _numbers(element.get("pos", "0 0 0"), 3, "body pos")
     orientation = _numbers(element.get("quat", "1 0 0 0"), 4, "body quat")
     quaternion_norm = math.sqrt(sum(component * component for component in orientation))
     if quaternion_norm == 0.0:
@@ -276,73 +224,38 @@ def _parse_body(
         raise ValueError(f"unsupported <body> child: {unsupported[0]}")
     if len(joint_elements) not in {1, 2} or len(geom_elements) > 1:
         raise ValueError("each pinch-and-lift body needs one or two joints and at most one geom")
-    joints = tuple(_parse_joint(joint_element) for joint_element in joint_elements)
+    joint, position = _parse_joint(joint_elements[0])
     geom = _parse_geom(geom_elements[0]) if geom_elements else None
-    if joints[0].type == "free" and (len(joints) != 1 or geom is None or geom.type != "box"):
+    if joint.type == "free" and (len(joint_elements) != 1 or geom is None or geom.type != "box"):
         raise ValueError("the free cube body must have one box geom")
-    if joints[0].type == "hinge" and geom is not None and geom.type != "capsule":
+    if joint.type == "hinge" and root_frame != "hand_base":
+        raise ValueError("all hand bodies must be inside the hand_base frame")
+    if joint.type == "hinge" and geom is not None and geom.type != "capsule":
         raise ValueError("physical hand bodies must use capsule geoms")
-    if len(joints) == 2:
+    if len(joint_elements) == 2:
         virtual_names = {
             "index_mcp_abduction": "index_abduction_frame",
             "thumb_cmc_opposition": "thumb_opposition_frame",
         }
-        first_joint, second_joint = joints
+        second_joint, second_position = _parse_joint(joint_elements[1])
         if (
             parent is not None
-            or root_frame != "hand_base"
             or geom is None
-            or first_joint.type != "hinge"
             or second_joint.type != "hinge"
-            or first_joint.position != second_joint.position
-            or first_joint.name not in virtual_names
+            or position != second_position
+            or joint.name not in virtual_names
         ):
             raise ValueError("only the two current root joint pairs may share one MJCF body")
-        virtual_position = tuple(
-            position[index] + first_joint.position[index] for index in range(3)
-        )
-        virtual_joint = JointDescription(
-            first_joint.name,
-            first_joint.type,
-            (0.0, 0.0, 0.0),
-            first_joint.axis,
-            first_joint.range,
-            first_joint.armature,
-        )
-        virtual_name = virtual_names[first_joint.name]
-        bodies.append(
-            BodyDescription(
-                virtual_name,
-                None,
-                root_frame,
-                virtual_position,
-                orientation,
-                virtual_joint,
-                None,
-            )
-        )
-        body_position = tuple(-component for component in first_joint.position)
-        bodies.append(
-            BodyDescription(
-                name,
-                virtual_name,
-                root_frame,
-                body_position,
-                orientation,
-                second_joint,
-                geom,
-            )
-        )
-    else:
-        bodies.append(
-            BodyDescription(name, parent, root_frame, position, orientation, joints[0], geom)
-        )
+        parent = virtual_names[joint.name]
+        bodies.append(BodyDescription(parent, None, joint, None))
+        joint = second_joint
+    bodies.append(BodyDescription(name, parent, joint, geom))
     for child in element:
         if child.tag == "body":
             _parse_body(child, name, root_frame, bodies)
 
 
-def _parse_actuator(element: ET.Element) -> ActuatorDescription:
+def _parse_actuator(element):
     _check_attributes(
         element,
         {
@@ -368,17 +281,15 @@ def _parse_actuator(element: ET.Element) -> ActuatorDescription:
     bias = _numbers(_required(element, "biasprm"), 3, "actuator biasprm")
     control_range = _numbers(_required(element, "ctrlrange"), 2, "actuator ctrlrange")
     force_range = _numbers(_required(element, "forcerange"), 2, "actuator forcerange")
-    return ActuatorDescription(
-        _required(element, "name"),
-        _required(element, "joint"),
-        gain,
-        bias,
-        control_range,
-        force_range,
-    )
+    name = _required(element, "name")
+    if bias != (0.0, -gain, -2.5):
+        raise ValueError(f"actuator {name} must use the current PD bias")
+    if force_range != (-2.0, 2.0):
+        raise ValueError(f"actuator {name} must use the current force range")
+    return name, _required(element, "joint"), control_range
 
 
-def _validate_scene(scene: SceneDescription) -> None:
+def _validate_scene(scene, actuators):
     expected_joints = (
         "index_mcp_abduction",
         "index_mcp_flexion",
@@ -394,7 +305,7 @@ def _validate_scene(scene: SceneDescription) -> None:
     geom_names = [scene.ground.name] + [
         body.geom.name for body in scene.bodies if body.geom is not None
     ]
-    actuator_names = [actuator.name for actuator in scene.actuators]
+    actuator_names = [name for name, _, _ in actuators]
     for label, values in (
         ("body", names),
         ("joint", joint_names),
@@ -407,28 +318,18 @@ def _validate_scene(scene: SceneDescription) -> None:
         raise ValueError("hand joints must use the current eight-joint order")
     if len(scene.bodies) != 9 or len(scene.physical_hand_bodies) != 6:
         raise ValueError("the scene must contain eight hand bodies and one cube")
-    if any(body.root_frame != "hand_base" for body in scene.bodies if body.joint.type == "hinge"):
-        raise ValueError("all hand bodies must be inside the hand_base frame")
     free_bodies = [body for body in scene.bodies if body.joint.type == "free"]
     if len(free_bodies) != 1 or free_bodies[0].name != "cube" or free_bodies[0].parent is not None:
         raise ValueError("the scene must contain one world-root free body named cube")
-    if (
-        len(scene.actuators) != 8
-        or tuple(actuator.joint for actuator in scene.actuators) != expected_joints
-    ):
+    if tuple(joint for _, joint, _ in actuators) != expected_joints:
         raise ValueError("the scene must contain one ordered actuator per hand joint")
-    joint_by_name = {body.joint.name: body.joint for body in scene.bodies}
-    for actuator in scene.actuators:
-        joint = joint_by_name[actuator.joint]
-        if actuator.control_range != joint.range:
-            raise ValueError(f"actuator {actuator.name} control range must match its joint")
-        if actuator.bias != (0.0, -actuator.gain, -2.5):
-            raise ValueError(f"actuator {actuator.name} must use the current PD bias")
-        if actuator.force_range != (-2.0, 2.0):
-            raise ValueError(f"actuator {actuator.name} must use the current force range")
+    joint_ranges = {body.joint.name: body.joint.range for body in scene.bodies}
+    for name, joint, control_range in actuators:
+        if control_range != joint_ranges[joint]:
+            raise ValueError(f"actuator {name} control range must match its joint")
     if len(scene.collision_pairs) != 22:
         raise ValueError("the pinch-and-lift scene must contain 22 collision pairs")
-    known_geoms = set(scene.geom_by_name)
+    known_geoms = set(geom_names)
     seen_pairs: set[tuple[str, str]] = set()
     for geom_a, geom_b in scene.collision_pairs:
         if geom_a not in known_geoms or geom_b not in known_geoms or geom_a == geom_b:
@@ -440,16 +341,10 @@ def _validate_scene(scene: SceneDescription) -> None:
 
 
 @cache
-def _load_mjcf(resolved_path: str) -> SceneDescription:
-    path = Path(resolved_path)
-    bodies: list[BodyDescription] = []
-    actuators: list[ActuatorDescription] = []
-    collision_pairs: list[tuple[str, str]] = []
-    ground: GeomDescription | None = None
-    contact_parameters: ContactDescription | None = None
-    timestep: float | None = None
-    gravity: Vector3 | None = None
-    hand_base_position: Vector3 | None = None
+def _load_mjcf(path):
+    bodies, actuators, collision_pairs = [], [], []
+    ground = None
+    has_options = has_contact_defaults = has_hand_base = False
 
     for section in _sections(path):
         if section.tag == "compiler":
@@ -458,24 +353,25 @@ def _load_mjcf(resolved_path: str) -> SceneDescription:
                 raise ValueError("the pinch-and-lift MJCF compiler angle must be radian")
         elif section.tag == "option":
             _check_attributes(section, {"timestep", "gravity"})
-            if timestep is not None:
+            if has_options:
                 raise ValueError("the composed MJCF scene must contain one <option>")
-            timestep = _positive(_required(section, "timestep"), "option timestep")
-            gravity = _numbers(_required(section, "gravity"), 3, "option gravity")
+            _positive(_required(section, "timestep"), "option timestep")
+            _numbers(_required(section, "gravity"), 3, "option gravity")
+            has_options = True
         elif section.tag == "default":
             _check_attributes(section, set())
-            if contact_parameters is not None or len(section) != 1 or section[0].tag != "pair":
+            if has_contact_defaults or len(section) != 1 or section[0].tag != "pair":
                 raise ValueError("the scene supports one unnamed contact pair default")
             pair_default = section[0]
             _check_attributes(pair_default, {"friction", "margin", "gap"})
             friction = _numbers(_required(pair_default, "friction"), 5, "default pair friction")
             if friction[0] != friction[1] or friction[2:] != (0.0, 0.0, 0.0):
                 raise ValueError("only isotropic sliding friction is supported")
-            margin = _nonnegative(_required(pair_default, "margin"), "default pair margin")
+            _nonnegative(_required(pair_default, "margin"), "default pair margin")
             gap = _nonnegative(_required(pair_default, "gap"), "default pair gap")
             if gap != 0.0:
                 raise ValueError("only zero contact gap is supported")
-            contact_parameters = ContactDescription(friction[0], margin, gap)
+            has_contact_defaults = True
         elif section.tag == "worldbody":
             _check_attributes(section, set())
             for child in section:
@@ -483,12 +379,13 @@ def _load_mjcf(resolved_path: str) -> SceneDescription:
                     _parse_body(child, None, None, bodies)
                 elif child.tag == "frame":
                     _check_attributes(child, {"name", "pos", "quat"})
-                    if _required(child, "name") != "hand_base" or hand_base_position is not None:
+                    if _required(child, "name") != "hand_base" or has_hand_base:
                         raise ValueError("worldbody must contain one frame named hand_base")
                     frame_orientation = _numbers(child.get("quat", "1 0 0 0"), 4, "hand base quat")
                     if frame_orientation != (1.0, 0.0, 0.0, 0.0):
                         raise ValueError("the hand_base frame must have identity orientation")
-                    hand_base_position = _numbers(child.get("pos", "0 0 0"), 3, "hand base pos")
+                    _numbers(child.get("pos", "0 0 0"), 3, "hand base pos")
+                    has_hand_base = True
                     if not all(grandchild.tag == "body" for grandchild in child):
                         raise ValueError("hand_base may contain only hand bodies")
                     for grandchild in child:
@@ -513,30 +410,14 @@ def _load_mjcf(resolved_path: str) -> SceneDescription:
         else:
             raise ValueError(f"unsupported MJCF section: {section.tag}")
 
-    if (
-        timestep is None
-        or gravity is None
-        or hand_base_position is None
-        or ground is None
-        or contact_parameters is None
-    ):
+    if not (has_options and has_hand_base and has_contact_defaults) or ground is None:
         raise ValueError(
             "the scene needs options, a hand base, a ground plane, and contact defaults"
         )
-    scene = SceneDescription(
-        path,
-        timestep,
-        gravity,
-        hand_base_position,
-        tuple(bodies),
-        ground,
-        contact_parameters,
-        tuple(actuators),
-        tuple(collision_pairs),
-    )
-    _validate_scene(scene)
+    scene = SceneDescription(tuple(bodies), ground, tuple(collision_pairs))
+    _validate_scene(scene, actuators)
     return scene
 
 
 def load_mjcf(path: str | Path) -> SceneDescription:
-    return _load_mjcf(str(Path(path).resolve()))
+    return _load_mjcf(Path(path).resolve())

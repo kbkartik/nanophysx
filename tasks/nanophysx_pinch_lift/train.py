@@ -1,5 +1,8 @@
-"""Configure training, log progress, and save the final PPO checkpoint."""
+"""Train and evaluate PGS and TGS with both contact response modes by default."""
 
+import argparse
+import copy
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,10 +10,13 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 import yaml
+from evaluate import evaluate_checkpoint
 from parallel_env import ParallelEnv
 from policy import PPO
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import trange
+
+from sim.model import CONTACT_RESPONSE_MODES
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -127,5 +133,54 @@ def train(config):
     return run_path
 
 
+def train_sweep(config, name):
+    for solver in ("pgs", "tgs"):
+        for response in CONTACT_RESPONSE_MODES:
+            settings = {"solver": solver, "contact_response_mode": response}
+            variant = copy.deepcopy(config)
+            variant["environment"].update(settings)
+            variant["training"]["run_name"] = f"{name}__{solver}__{response}"
+            run_path = train(variant)
+            metrics = evaluate_checkpoint(run_path / "checkpoint.pt")
+            (run_path / "evaluation.json").write_text(
+                json.dumps(metrics, indent=2), encoding="utf-8"
+            )
+            print(json.dumps(settings | metrics), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=Path(__file__).with_name("rl_config.yaml"))
+    parser.add_argument("--name", help="Run name or sweep prefix.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--single", action="store_true", help="Train only the configured policy.")
+    mode.add_argument(
+        "--torsion-on-off",
+        action="store_true",
+        help="Train all four with configured torsion, then repeat with torsion disabled.",
+    )
+    args = parser.parse_args()
+    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    if args.name:
+        config["training"]["run_name"] = args.name
+    if args.single:
+        train(config)
+        return
+
+    name = config["training"]["run_name"] or f"reward_trial__{int(time.time())}"
+    if not args.torsion_on_off:
+        train_sweep(config, name)
+        return
+
+    train_sweep(config, f"{name}__torsion_on")
+    model = config["environment"]["model"]
+    model["ground_torsional_patch_radius"] = 0.0
+    model["ground_min_torsional_patch_radius"] = 0.0
+    for body in [model["body_defaults"], *model["bodies"].values()]:
+        body["torsional_patch_radius"] = 0.0
+        body["min_torsional_patch_radius"] = 0.0
+    train_sweep(config, f"{name}__torsion_off")
+
+
 if __name__ == "__main__":
-    train(yaml.safe_load(Path(__file__).with_name("rl_config.yaml").read_text(encoding="utf-8")))
+    main()

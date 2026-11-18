@@ -44,7 +44,7 @@ inline void initializeJoint(Joint& joint, const SolverSettings& settings) {
 	joint.restRotationParentToChild = unitQuaternion(joint.restRotationParentToChild);
 }
 
-// Prepare fixed link inertia and joint motion subspaces.
+// Prepare fixed link inertia, joint motion subspaces and depth-first solve order.
 inline void updateArticulationProperties(Simulation& sim) {
 	const Model& model = sim.model;
 	DerivedData& derived_data = sim.derived_data;
@@ -53,8 +53,10 @@ inline void updateArticulationProperties(Simulation& sim) {
 	derived_data.motionSubspace.resize(count);
 	derived_data.constraintAxisInChild.resize(count);
 	derived_data.linkInertia.resize(count);
+	std::vector<std::vector<int>> children(count + 1);	// Slot count represents the fixed base.
 	for (int i = 0; i < count; ++i) {
 		const Joint& joint = model.joints[i];
+		children[joint.parentBody < 0 ? count : joint.parentBody].push_back(i);
 		if (joint.parentBody != i - 1) {
 			derived_data.serialChain = false;
 		}
@@ -65,6 +67,17 @@ inline void updateArticulationProperties(Simulation& sim) {
 		inertia.setZero();
 		inertia.block<3, 3>(0, 3) = model.bodies[i].mass * Mat3::Identity();
 		inertia.block<3, 3>(3, 0) = model.bodies[i].inertiaBody;
+	}
+	auto& solveOrder = derived_data.articulationSolveOrder;
+	solveOrder.clear();
+	solveOrder.reserve(count);
+	std::vector<int> pending(children[count].rbegin(), children[count].rend());
+	while (!pending.empty()) {
+		const int linkId = pending.back();
+		pending.pop_back();
+		solveOrder.push_back(linkId);
+		const auto& linkChildren = children[linkId];
+		pending.insert(pending.end(), linkChildren.rbegin(), linkChildren.rend());
 	}
 }
 

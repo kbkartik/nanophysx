@@ -1,207 +1,183 @@
-# nanoSim
+# nanophysx
 
-nanoSim is a compact educational robotics physics engine. Its numerical core implements
-articulation dynamics, convex collision detection, persistent contacts, and PGS and TGS constraint
-solvers. The current engine scope is deliberately fixed to one articulation, one dynamic rigid
-body, and one ground plane.
+nanophysx is a compact educational C++ robotics physics engine with a Python API exposed
+through `import sim`. It implements reduced-coordinate articulation dynamics, convex collision
+detection, persistent contacts, and Projected Gauss-Seidel (PGS) and Temporal Gauss-Seidel (TGS)
+constraint solvers.
 
-The pinch-and-lift task is a downstream example, not part of the physics engine:
+The engine supports one articulation tree, one free rigid body, and one ground plane.
+Articulations use revolute joints and locked joints for fixed attachments. Physical geometry
+uses boxes and capsules. The implementation uses C++17 and Eigen, with pybind11 providing
+the Python interface.
 
-- `src/nanophysx/` contains the generic physics implementation.
-- `src/nanophysx/numerical_constants.h` contains only fixed numerical tolerances and iteration limits
-  used by the algorithms.
-- `src/nanophysx/simulation_settings.h` and `src/nanophysx/contact_material.h` define caller-configurable
-  physics data.
-- `src/nanophysx/simulation.h` owns the fixed-scope runtime and delegates to the existing physics
-  routines.
-- `src/controllers/` contains reusable controllers that are outside the core physics target.
-- `src/nanosim` is the public Python API source package.
-- `src/nanosim/mjcf.py` translates the fixed pinch-and-lift MJCF subset into nanophysx.
-- `src/bindings/nanophysx_bindings.cpp` implements its private native `_nanosim` module.
-- `tasks/pinch_lift_models/` contains the shared hand, cube, ground, actuator, and collision model.
-- `tasks/nanophysx_pinch_lift/pinch_lift_env.py` builds the simulation and owns actions, observations,
-  rewards, resets, and termination.
-- `tasks/nanophysx_pinch_lift/train.py` and `tasks/nanophysx_pinch_lift/visualize.py` train and replay the policy.
+The source follows the simulation pipeline.
 
-The dependency direction is:
+| Path | Responsibility |
+| --- | --- |
+| `src/nanophysx/types.h` | Model, settings, state, scratch storage, and the `Simulation` declaration. |
+| `src/nanophysx/spatial_math.h` | Spatial vectors, transforms, and quaternion operations. |
+| `src/nanophysx/state.h` | State access, active joint arrays, and rigid-body velocity updates. |
+| `src/nanophysx/setup.h` | Inertia, articulation topology, collision pairs, construction, and reset. |
+| `src/nanophysx/dynamics.h` | Kinematics, articulated-body dynamics, impulse responses, and joint forces. |
+| `src/nanophysx/collision.h` | GJK/EPA witnesses, feature clipping, and contact generation. |
+| `src/nanophysx/manifold.h` | Persistent contacts, friction patches, contact reduction, and impulse caching. |
+| `src/nanophysx/constraints.h` | Joint drive, friction, and limit constraint preparation. |
+| `src/nanophysx/contact.h` | Contact material combination and normal, sliding, and torsional constraints. |
+| `src/nanophysx/solver.h` | PGS/TGS iterations, integration, and the simulation step. |
+| `src/nanophysx/sensor.h` | Joint wrenches, contact force histories, and penetration measurements. |
+| `src/sim/` | Python package, MJCF/configuration helpers, and `nanophysx_bindings.cpp`. |
+| `tasks/pinch_lift_models/` | Shared hand, cube, ground, actuator, and collision scene. |
+| `tasks/nanophysx_pinch_lift/` | Gymnasium environment, PPO training, evaluation, and replay. |
 
-```text
-training -> RL environment -> shared MJCF + nanosim/_nanosim -> nanophysx
-```
+A physics step computes articulation and rigid-body velocities, generates contacts, prepares
+joint and contact constraints, and runs the selected solver. PGS integrates poses using the
+velocities saved after its position phase. TGS advances temporary poses during its position
+iterations. The step clears applied forces and checks that the resulting state is finite.
 
-The root build and `nanosim` wheel have no dependency on the pinch-and-lift task or RL code.
+Both solvers support `k_matrix` and `impulse_response_basis` contact responses. Joint constraints
+follow a precomputed depth-first traversal of the articulation. With external contacts, each
+iteration solves joint drives, friction, and position limits, then external contacts, then
+per-link ground contacts and velocity limits. Without external contacts, the ground contacts
+and velocity limits are processed during the joint traversal. TGS drives are solved during
+the position iterations.
 
-## Python API
-
-The API uses plain construction functions and concrete physics objects. Arrays passed to the C++
-extension are contiguous NumPy `float32` arrays. Solver, manifold, and material fields use the same
-nested groups as their C++ structs. Configure them before constructing `Simulation`, which copies
-the supplied settings, articulation, and rigid body.
-
-```python
-import nanosim as ns
-import numpy as np
-
-settings = ns.SimulationSettings()
-settings.physics_dt = 0.002
-settings.gravity = np.array([0.0, 0.0, -9.81], dtype=np.float32)
-settings.rigid_body_momentum_damping_rate = 0.1
-settings.solver_type = ns.SolverType.TGS
-settings.tgs.position_iterations = 24
-settings.tgs.velocity_iterations = 1
-settings.ground_normal = np.array([0.0, 0.0, 1.0], dtype=np.float32)
-settings.ground_offset = 0.0
-settings.ground_material.static_friction = 0.6
-settings.ground_material.dynamic_friction = 0.45
-settings.ground_material.restitution = 0.3
-
-articulation = ns.Articulation()
-articulation.cfm_scale = 0.025
-joint = ns.make_revolute_joint(
-    np.array([0.0, 1.0, 0.0], dtype=np.float32),
-    np.zeros(3, dtype=np.float32),
-    np.array([0.0, 0.0, -0.05], dtype=np.float32),
-)
-joint.limit_lower = -0.5
-joint.limit_upper = 0.5
-joint.limits_enabled = True
-link = ns.make_capsule_body_properties(0.1, 0.045, 0.005)
-link.contact_offset = 0.00025
-link.rest_offset = 0.0
-link.material.static_friction = 0.6
-link.material.dynamic_friction = 0.45
-link.material.restitution = 0.3
-link.max_contact_impulse = 5.0
-articulation.add_link(-1, link, joint)
-articulation.set_base_pose(
-    np.array([0.0, 0.0, 0.1], dtype=np.float32),
-    np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
-)
-
-body_properties = ns.make_box_body_properties(
-    0.05, np.array([0.0125, 0.0125, 0.0125], dtype=np.float32)
-)
-body_properties.contact_offset = 0.00025
-body_properties.rest_offset = 0.0
-body_properties.material.static_friction = 0.6
-body_properties.material.dynamic_friction = 0.45
-body_properties.material.restitution = 0.3
-body_properties.max_contact_impulse = 5.0
-body = ns.RigidBody(body_properties)
-body.set_state(
-    np.array([0.0, 0.0, 0.0125], dtype=np.float32),
-    np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
-    np.zeros(3, dtype=np.float32),
-    np.zeros(3, dtype=np.float32),
-)
-
-simulation = ns.Simulation(articulation, body, settings)
-simulation.step()
-```
-
-`tasks/pinch_lift_models/pinch_lift.xml` composes the shared mechanical scene. The task
-loads it through the deliberately task-scoped translator in `src/nanosim/mjcf.py`, then adds
-solver and contact settings before constructing the native backend objects. The
-physics engine remains independent of XML parsing and hidden task tuning.
-
-The six-axis readout is `sim.link_incoming_joint_force(link_id)`, or
-`nanophysx::linkIncomingJointForce(sim, linkId)` in C++. It returns
-`[Fx, Fy, Fz, Tx, Ty, Tz]` in N and Nm: the parent-on-child wrench at the incoming
-joint origin, expressed in child axes. It includes gravity, inertia, and contact
-loads, including sliding and torsional friction. Both PGS and TGS support the
-readout; torsional friction itself remains TGS-only. Values describe the latest
-physics step and are zero after reset.
-
-`environment.model.fixed_joint_sensor_bodies` selects rigid sensor attachments.
-The task enables `index_distal` and `thumb_distal`, retaining each entire capsule's
-mass and collider downstream of its fixed attachment at the distal joint origin.
-The eight actions and policy observations are unchanged. For an existing task
-environment, read the index fingertip with
-`env.sim.link_incoming_joint_force(env.contact_sensor_link_ids[0])`.
-Saved run configurations created before this field need it added under
-`environment.model`: use `[]` to retain their original topology, or
-`[index_distal, thumb_distal]` to enable the attachments.
+Both PGS and TGS support sliding friction and single-anchor torsional friction. Torsional
+patch radii configure the twist resistance. The PGS torsional row extends PhysX's PGS
+feature set.
 
 ## Install and verify the engine
 
+Use Python 3.11 or later, CMake 3.20 or later, a C++17 compiler, and Eigen3. Run the commands
+from the repository root.
+
 ```sh
 uv sync --frozen
-uv run --frozen python -c "import nanosim; print(nanosim.Simulation)"
+uv run --frozen python -c "import sim; print(sim.Simulation)"
 ```
 
-The checked-in `uv.lock` reproduces the Python 3.11 core, task, and development environment.
+The distribution and Python package are named `sim`. Its private native extension is
+`sim._sim`. The build configuration is in `CMakeLists.txt` and `pyproject.toml`, and
+`uv.lock` pins the Python dependencies.
 
-The wheel contains the public `nanosim` package and its private native extension. It does not contain
-the pinch-and-lift scene, environment, configuration, or task dependencies. The native CMake target
-also builds without referring to `tasks`.
+After changing C++ physics or bindings, rebuild the extension.
 
-## Train and visualize
+```sh
+uv sync --frozen --reinstall-package sim
+```
 
-The task is to pinch the cube between the index finger and thumb, lift its center at least
-5 mm above its reset height with no upper height limit, and hold that lift with both fingertips
-contacting for 2.5 seconds, as measured at consecutive control steps. Total orientation error,
-including twist, must stay below 1 degree at each control step; a violation fails the episode. Losing lift
-or either contact resets the hold timer. Horizontal displacement from reset receives only a
-reward penalty, active from the first lift. Completing the continuous hold succeeds.
-In `tasks/nanophysx_pinch_lift/rl_config.yaml`, `observation` defines normalization and `action`
-defines decimation and residual scaling. `termination` groups success, failure, and timeout
-settings; termination and truncation remain distinct outputs. `reward` defines reward weights,
-the horizontal penalty activation height, and the contact-force reward scale. Joint ranges
-come from the shared XML, with task-specific overrides under `environment.model.joints`.
-Checkpoint replay uses the `rl_config.yaml` saved beside the selected checkpoint, including
-its task criteria, physics settings, and seed.
+## Python API
+
+Construct `sim.Simulation(values)` with a dictionary containing `model`, `solver_settings`,
+`collision`, and `initial_state`. The model describes bodies, joints, materials, gravity,
+base pose, and ground. Solver and collision settings select the algorithms, iteration counts,
+contact tolerances, and numerical safeguards.
+
+Arrays passed to the extension are contiguous NumPy `float32` arrays. Coordinates are
+right-handed with z up. Physical quantities use meters, kilograms, seconds, and radians.
+Quaternion arrays use `[w, x, y, z]`.
+
+The included scene and configuration provide a complete example of constructing and stepping
+the engine.
+
+```python
+from pathlib import Path
+
+import yaml
+
+import sim
+from sim.mjcf import load_mjcf
+from sim.model import parse_simulation
+
+config = yaml.safe_load(Path("tasks/nanophysx_pinch_lift/rl_config.yaml").read_text())
+scene = load_mjcf(Path("tasks/pinch_lift_models/pinch_lift.xml"))
+values, physical_link_ids, joint_names = parse_simulation(scene, config["environment"])
+
+simulation = sim.Simulation(values)
+simulation.set_joint_position_targets(simulation.joint_positions)
+status = simulation.step()
+assert status == sim.StepStatus.OK
+
+print(simulation.joint_positions)
+print(simulation.rigid_body_position)
+```
+
+`sim.mjcf` translates the MJCF elements used by the included hand, cube, and ground scene.
+`sim.model` combines the scene topology with configured physical properties and initial state.
+The simulation exposes active joint positions, velocities, limits, rigid-body state, and link poses.
+Joint position targets are write-only through `simulation.set_joint_position_targets(...)`.
+`simulation.reset(values["initial_state"])` restores the initial state.
+
+Read a joint wrench with `simulation.link_incoming_joint_force(link_id)`. The result is
+`[Fx, Fy, Fz, Tx, Ty, Tz]` in newtons and newton-meters at the incoming joint origin,
+expressed in child axes. It includes gravity, inertia, and contact loads. Readings describe
+the latest physics step and are zero after reset.
+
+`simulation.step_with_contact_sensors(...)` advances several physics steps and fills
+caller-provided force and wrench history buffers. Contact normal forces and six-axis joint
+wrenches are sampled in world axes. The return value contains the step status, history index,
+and maximum fingertip penetration over the physics steps.
+
+## Pinch-and-lift example
+
+The example uses the index finger and thumb to lift a cube. Its environment has eight actions
+and 55 observations, including twelve fingertip wrench components. Fixed sensor attachments
+are selected with `environment.model.fixed_joint_sensor_bodies`. The task uses
+`index_distal` and `thumb_distal` and averages the last
+`observation.sensor_history_steps` physics samples.
+
+The task configuration is `tasks/nanophysx_pinch_lift/rl_config.yaml`. It contains observation
+scales, action decimation, episode criteria, reward weights, physical properties, and training
+settings. Joint connections and ranges come from the shared MJCF scene.
+
+Success is checked at the final RL step. Both fingertips must contact the cube, its center
+must be above its reset height, horizontal drift must be at most 5 mm, and rotation error
+must stay below 3 degrees. Episodes end on a rotation or drift violation, a fall, numerical
+failure, or the 500-step endpoint. A fall is recorded when the cube descends after being
+lifted with both fingertips and losing either contact. All endings are terminal for PPO.
+The hold timer starts at 5 mm with both contacts and reports continuous-hold diagnostics.
+
+The ongoing reward is `10 × |lift_mm| − 5 × |drift_mm| − 5 × |rotation_deg|`.
+Lift is rewarded while both fingertips contact the cube. Drift and rotation costs apply
+regardless of contact. Successful final steps also receive `100 + 20 × lift_mm`.
+Failed ending steps receive `−100`. Rewards are applied once per RL step.
+
+Each policy action holds its joint targets for `action.decimation` physics steps. The default
+control timestep is `0.002 × 10 = 0.02` seconds. The default training configuration uses seed 3,
+40 environments, three workers, and 200 PPO updates per policy. Transitions per policy are
+`ppo_updates × num_envs × rollout_steps`.
 
 ```sh
 uv run --frozen python tasks/nanophysx_pinch_lift/train.py
+uv run --frozen python tasks/nanophysx_pinch_lift/train.py --single
+uv run --frozen python tasks/nanophysx_pinch_lift/train.py --torsion-on-off
 uv run --frozen python tasks/nanophysx_pinch_lift/visualize.py
 uv run --frozen python tasks/nanophysx_pinch_lift/visualize.py --checkpoint runs/RUN/checkpoint.pt
+uv run --frozen python tasks/nanophysx_pinch_lift/evaluate.py runs/RUN/checkpoint.pt
 ```
 
-Without options, replay loads the most recently modified checkpoint under `runs/`, using its
-training seed and deterministic actions. The replay options are `--speed` and `--checkpoint`.
+By default, `train.py` trains and evaluates four policies sequentially, pairing PGS and TGS
+with both contact response modes. The default configuration enables fingertip torsion.
+`--torsion-on-off` repeats the four runs with torsion disabled, for eight runs total.
+`--single` trains only the configured solver and contact mode. Each run starts from a fresh
+policy. Use `--config PATH` to select a configuration and `--name` to override `training.run_name`.
 
-The replay uses PyVista/VTK for smooth meshes, lit materials, and ground shadows. Drag to orbit,
-shift-drag to pan, and scroll to zoom. Use `--speed 1` for real-time playback. Appearance settings
-are in the `visualization` section of `tasks/nanophysx_pinch_lift/rl_config.yaml`;
-geometry and motion come from the simulator.
-The scene opens in one window. A final summary prints once per rollout before playback:
-lift, horizontal displacement, total orientation error, fingertip contacts, peak measurements,
-continuous hold duration, the XY penalty state, and success or failure. Task criteria and peaks
-are checked after each complete decimation block, independently of the shaped reward.
-Each policy action holds its joint targets for `action.decimation` physics steps.
-The control timestep is `physics_dt * decimation`: 0.02 s (50 Hz) with the default settings.
-Replay keeps its data in memory and writes no logs or reports.
+Replay uses deterministic actions and the seed and configuration saved beside the checkpoint.
+Without `--checkpoint`, it selects the most recently modified checkpoint under `runs/`.
+PyVista/VTK displays the scene. Drag to orbit, shift-drag to pan, scroll to zoom, and use
+`--speed 1` for real-time playback. Appearance settings are under `visualization` in the YAML.
+The final summary reports lift, drift, rotation, fingertip contacts, peaks, hold duration,
+and success or failure.
 
-Training runs PPO without separate evaluation episodes and saves one checkpoint after all
-updates complete. All training settings come from the task's `rl_config.yaml`; `train.py`
-has no command-line options. Each run starts fresh; `training.run_name` optionally names its
-output directory. Run `visualize.py` afterward to check the saved deterministic
-policy, view its rollout, and print the final task metrics.
+Evaluation reports final task success and penetration qualification. The episode peak
+penetration limit is 250 micrometers, and the final continuous-hold peak limit is
+50 micrometers. Configure these under `evaluation` or override them with
+`evaluate.py runs/RUN/checkpoint.pt --peak-penetration-um 250 --hold-penetration-um 50`.
 
-`policy.py` owns the agent, rollout buffers, timeout bootstrapping, advantages, and PPO updates.
-`train.py` handles configuration, environment setup, logging, and checkpoints.
-`visualize.py` loads saved policies and replays them with their metrics.
-`pinch_lift_env.py` defines the MDP and its quaternion helpers; training and replay load their
-YAML configuration directly.
-
-Each training run creates one directory under `runs/` containing only:
-
-- `checkpoint.pt`: the final model weights, saved once when training completes.
-- `events.out.tfevents.*`: one TensorBoard file with training metrics only.
-- `rl_config.yaml`: the effective configuration used for the run.
-
-View training metrics in TensorBoard:
+Runs are saved under `runs/` with `checkpoint.pt`, `rl_config.yaml`, and TensorBoard events.
+Sweeps also save `evaluation.json`. View training metrics with TensorBoard.
 
 ```sh
 uv run --frozen tensorboard --logdir runs --samples_per_plugin=scalars=10000
 ```
 
-Open `http://localhost:6006`. Training charts use collected transitions as Step.
-
-Set `training.ppo_updates` in `tasks/nanophysx_pinch_lift/rl_config.yaml` to choose the number of PPO
-updates. The trainer derives the total transition count as
-`ppo_updates * num_envs * rollout_steps`.
-
-These commands use the single locked development dependency group. MJCF, Python scene,
-environment, and configuration changes do not require rebuilding the extension. Changes to C++
-physics or bindings do.
+Open `http://localhost:6006`. Charts use collected transitions as their step count.

@@ -34,7 +34,7 @@ virtual frame's origin. See types.h for the T_AB and q_AB convention.
 */
 inline SpatialVec spatialZeroAccelerationForceAtComFrame(
 	float mass, const Vec3& gravity, const SpatialVec& velocity, const Mat3& inertiaBody) {
-	// initSerialLinks/initTreeLinks: isolated Zhat_i_A.
+	// Zhat_i_A is the zero-acceleration force for link i before adding forces from its children.
 	const Vec3 gravityForce = -mass * gravity;
 	const Vec3 angularVelocity = spatialMotionAngular(velocity);
 	const Vec3 gyroscopicTorque = cross(angularVelocity, inertiaBody * angularVelocity);
@@ -43,7 +43,7 @@ inline SpatialVec spatialZeroAccelerationForceAtComFrame(
 
 inline SpatialVec spatialCoriolisAtComFrame(
 	const SpatialVec& parentVelocity, const SpatialVec& jointVelocity, const Vec3& parentComToChildComInChild) {
-	// initSerialLinks/initTreeLinks: chat_i. Serial uses parent i - 1; tree uses h.
+	// The spatial Coriolis term chat_i uses the velocity of parent h, where h = i - 1 in a serial chain.
 	const Vec3 parentAngularVelocity = spatialMotionAngular(parentVelocity);
 	const Vec3 angularCoriolis = cross(parentAngularVelocity, spatialMotionAngular(jointVelocity));
 	const Vec3 linearCoriolis = cross(parentAngularVelocity, cross(parentAngularVelocity, parentComToChildComInChild))
@@ -265,30 +265,6 @@ inline void updateLinkIncomingJointForces(Simulation& sim) {
 	}
 }
 
-// Gravity compensation for controllers. Poses and transforms must be current.
-inline Eigen::VectorXf computeGravityCompensationForces(const Simulation& sim, const Vec3& gravity) {
-	const Model& model = sim.model;
-	const DerivedData& derived_data = sim.derived_data;
-	Eigen::VectorXf forces = Eigen::VectorXf::Zero(jointCount(model));
-	std::vector<SpatialVec> linkForces(jointCount(model));
-	for (int i = 0; i < jointCount(model); ++i) {
-		const Body& body = model.bodies[i];
-		const Vec3 gravityInLink = rotate(derived_data.linkPoseWorld[i].q.conjugate(), gravity);
-		linkForces[i] =
-			spatialZeroAccelerationForceAtComFrame(body.mass, gravityInLink, SpatialVec::Zero(), body.inertiaBody);
-	}
-	for (int i = jointCount(model) - 1; i >= 0; --i) {
-		const Joint& joint = model.joints[i];
-		if (!joint.dofLocked) {
-			forces(i) = spatialDotProduct(spatialTranspose(derived_data.motionSubspace[i]), linkForces[i]);
-		}
-		if (joint.parentBody >= 0) {
-			linkForces[joint.parentBody] += derived_data.childToParentForce[i] * linkForces[i];
-		}
-	}
-	return forces;
-}
-
 // Reuse the link and joint response arrays for each impulse.
 inline void articulationImpulseResponseLocal(Simulation& sim, int linkId, const SpatialVec& impulseInLink) {
 	const Model& model = sim.model;
@@ -297,9 +273,9 @@ inline void articulationImpulseResponseLocal(Simulation& sim, int linkId, const 
 	const int count = jointCount(model);
 	scratch.impulseArticulated.assign(count, SpatialVec::Zero());
 	scratch.impulseArticulated[linkId] = -impulseInLink;
-	// Serial chains step through adjacent links; trees follow the parent map.
+	// Follow the parents from the loaded link to the base.
 	for (int i = linkId; i >= 0;) {
-		const int parent = derived_data.serialChain ? i - 1 : model.joints[i].parentBody;
+		const int parent = model.joints[i].parentBody;
 		if (parent < 0) {
 			break;
 		}
@@ -316,7 +292,7 @@ inline void articulationImpulseResponseLocal(Simulation& sim, int linkId, const 
 	const int recoveryCount = derived_data.serialChain ? linkId + 1 : count;
 	for (int i = 0; i < recoveryCount; ++i) {
 		const Joint& joint = model.joints[i];
-		const int parent = derived_data.serialChain ? i - 1 : joint.parentBody;
+		const int parent = joint.parentBody;
 		SpatialVec parentDeltaVelocity = SpatialVec::Zero();
 		if (parent >= 0) {
 			parentDeltaVelocity = derived_data.parentToChildMotion[i] * scratch.impulseLinkDeltaVelocities[parent];

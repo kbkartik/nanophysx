@@ -1,7 +1,8 @@
-"""PPO networks, rollout collection, advantage calculation, and optimization."""
+"""PPO networks, rollout collection, optimization, and checkpoint replay."""
 
 import numpy as np
 import torch
+import yaml
 from torch import nn, optim
 from torch.distributions.normal import Normal
 
@@ -66,17 +67,33 @@ class Agent(nn.Module):
         return action, log_probability, entropy, self.critic(observation)
 
 
-def bootstrap_truncations(agent, reward, truncation, final_observation, gamma, device):
-    indices = np.flatnonzero(truncation)
-    if indices.size:
-        with torch.no_grad():
-            observations = torch.from_numpy(final_observation[indices]).to(device)
-            final_values = agent.value(observations).flatten().cpu().numpy()
-        reward[indices] += gamma * final_values
+def load_policy(checkpoint_path):
+    config = yaml.safe_load(checkpoint_path.with_name("rl_config.yaml").read_text(encoding="utf-8"))
+    weights = torch.load(checkpoint_path, map_location="cpu", weights_only=True)["agent"]
+    torch.set_default_dtype(torch.float32)
+    agent = Agent(weights["actor_mean.0.weight"].shape[1], weights["actor_mean.4.weight"].shape[0])
+    agent.load_state_dict(weights)
+    agent.eval()
+    torch.set_num_threads(config["training"]["torch_num_threads"])
+    return agent, config, config["training"]["seed"]
+
+
+def deterministic_steps(agent, env, observation):
+    """Yield deterministic transitions from an already reset environment."""
+    device = next(agent.parameters()).device
+    for _ in range(env.config["termination"]["episode_length_steps"]):
+        with torch.inference_mode():
+            inputs = torch.from_numpy(observation).unsqueeze(0).to(device)
+            action = agent.deterministic_action(inputs)[0].cpu().numpy()
+        transition = env.step(action)
+        observation, _, terminated, truncated, _ = transition
+        yield transition
+        if terminated or truncated:
+            break
 
 
 class PPO:
-    """Own rollout state, timeout bootstrapping, advantages, and clipped PPO updates."""
+    """Own rollout state, advantages, and clipped PPO updates."""
 
     def __init__(self, observation_size, action_size, config):
         self.config = config
@@ -118,21 +135,11 @@ class PPO:
             self.log_probabilities[step] = log_probability
             self.values[step] = value.flatten()
 
-            next_observation_array, reward, termination, truncation, info = environments.step(
+            next_observation_array, reward, termination, _, info = environments.step(
                 action.cpu().numpy()
             )
-            bootstrap_truncations(
-                self.agent,
-                reward,
-                truncation,
-                info["final_observation"],
-                config.gamma,
-                self.device,
-            )
             self.rewards[step] = torch.from_numpy(reward).to(self.device)
-            self.next_done = (
-                torch.from_numpy(np.logical_or(termination, truncation)).float().to(self.device)
-            )
+            self.next_done = torch.from_numpy(termination).float().to(self.device)
             self.next_observation = torch.from_numpy(next_observation_array).to(self.device)
             yield info
 

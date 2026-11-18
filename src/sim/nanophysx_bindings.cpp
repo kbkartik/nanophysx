@@ -52,14 +52,19 @@ Eigen::Map<const Eigen::VectorXf> checkedFloatVector(
 	return values;
 }
 
-Vec3 checkedVec3(const py::array& array, const char* argumentName) {
-	return checkedFloatVector(array, 3, argumentName);
+Eigen::VectorXf checkedJointVector(const py::dict& values, const char* name, int count) {
+	return checkedFloatVector(values[name].cast<py::array>(), count, name);
 }
 
-Quat checkedQuaternion(const py::array& array, const char* argumentName) {
+Vec3 checkedVec3(const py::dict& values, const char* name) {
+	return checkedFloatVector(values[name].cast<py::array>(), 3, name);
+}
+
+Quat checkedQuaternion(const py::dict& values, const char* name) {
 	// Read the public [w, x, y, z] order; Eigen's constructor has the same argument order.
-	const auto values = checkedFloatVector(array, 4, argumentName);
-	return Quat(values(0), values(1), values(2), values(3));
+	const auto array = values[name].cast<py::array>();
+	const auto q = checkedFloatVector(array, 4, name);
+	return Quat(q(0), q(1), q(2), q(3));
 }
 
 void checkLinkId(const Model& model, int linkId) {
@@ -91,18 +96,14 @@ InitialState makeInitialStateFromPython(const Model& model, const py::dict& valu
 	const int count = jointCount(model);
 	InitialState state;
 	// Full joint order includes locked joints and virtual links.
-	state.q = checkedFloatVector(values["joint_positions"].cast<py::array>(), count, "joint_positions");
-	state.qd = checkedFloatVector(values["joint_velocities"].cast<py::array>(), count, "joint_velocities");
-	state.targetQ =
-		checkedFloatVector(values["joint_position_targets"].cast<py::array>(), count, "joint_position_targets");
-	state.targetQd =
-		checkedFloatVector(values["joint_velocity_targets"].cast<py::array>(), count, "joint_velocity_targets");
-	state.rigidPoseWorld.p = checkedVec3(values["rigid_position"].cast<py::array>(), "rigid_position");
-	state.rigidPoseWorld.q = checkedQuaternion(values["rigid_orientation"].cast<py::array>(), "rigid_orientation");
-	state.rigidLinearVelocityWorld =
-		checkedVec3(values["rigid_linear_velocity"].cast<py::array>(), "rigid_linear_velocity");
-	state.rigidAngularVelocityWorld =
-		checkedVec3(values["rigid_angular_velocity"].cast<py::array>(), "rigid_angular_velocity");
+	state.q = checkedJointVector(values, "joint_positions", count);
+	state.qd = checkedJointVector(values, "joint_velocities", count);
+	state.targetQ = checkedJointVector(values, "joint_position_targets", count);
+	state.targetQd = checkedJointVector(values, "joint_velocity_targets", count);
+	state.rigidPoseWorld.p = checkedVec3(values, "rigid_position");
+	state.rigidPoseWorld.q = checkedQuaternion(values, "rigid_orientation");
+	state.rigidLinearVelocityWorld = checkedVec3(values, "rigid_linear_velocity");
+	state.rigidAngularVelocityWorld = checkedVec3(values, "rigid_angular_velocity");
 	return state;
 }
 
@@ -215,7 +216,7 @@ Body makeBodyFromPython(const py::dict& values) {
 	const std::string shape = values["type"].cast<std::string>();
 	if (shape == "box") {
 		body.coreType = CollisionShapeType::Box;
-		body.halfExtents = checkedVec3(values["half_extents"].cast<py::array>(), "half_extents");
+		body.halfExtents = checkedVec3(values, "half_extents");
 	} else if (shape == "capsule") {
 		body.coreType = CollisionShapeType::Segment;
 		body.halfLength = values["half_length"].cast<float>();
@@ -239,11 +240,10 @@ Body makeBodyFromPython(const py::dict& values) {
 
 Joint makeJointFromPython(const py::dict& values) {
 	Joint joint;
-	joint.axis = checkedVec3(values["axis"].cast<py::array>(), "axis");
-	joint.parentComToJoint = checkedVec3(values["parent_com_to_joint"].cast<py::array>(), "parent_com_to_joint");
-	joint.jointToChildCom = checkedVec3(values["joint_to_child_com"].cast<py::array>(), "joint_to_child_com");
-	joint.restRotationParentToChild =
-		checkedQuaternion(values["rest_rotation_parent_to_child"].cast<py::array>(), "rest_rotation_parent_to_child");
+	joint.axis = checkedVec3(values, "axis");
+	joint.parentComToJoint = checkedVec3(values, "parent_com_to_joint");
+	joint.jointToChildCom = checkedVec3(values, "joint_to_child_com");
+	joint.restRotationParentToChild = checkedQuaternion(values, "rest_rotation_parent_to_child");
 	joint.parentBody = values["parent_body"].cast<int>();
 	joint.dofLocked = values["dof_locked"].cast<bool>();
 	joint.kp = values["kp"].cast<float>();
@@ -280,12 +280,12 @@ Model makeModelFromPython(const py::dict& values) {
 		checkLinkId(model, pair[0]);
 		checkLinkId(model, pair[1]);
 	}
-	model.gravity = checkedVec3(values["gravity"].cast<py::array>(), "gravity");
+	model.gravity = checkedVec3(values, "gravity");
 	model.rigidBodyMomentumDampingRate = values["rigid_body_momentum_damping_rate"].cast<float>();
-	model.basePoseWorld.p = checkedVec3(values["base_position"].cast<py::array>(), "base_position");
-	model.basePoseWorld.q = checkedQuaternion(values["base_orientation"].cast<py::array>(), "base_orientation");
+	model.basePoseWorld.p = checkedVec3(values, "base_position");
+	model.basePoseWorld.q = checkedQuaternion(values, "base_orientation");
 	// Keep the two plane coefficients together: n.dot(point) = offset.
-	model.groundNormal = checkedVec3(values["ground_normal"].cast<py::array>(), "ground_normal");
+	model.groundNormal = checkedVec3(values, "ground_normal");
 	model.groundOffset = values["ground_offset"].cast<float>();
 	model.groundTorsionalPatchRadius = values["ground_torsional_patch_radius"].cast<float>();
 	model.groundMinTorsionalPatchRadius = values["ground_min_torsional_patch_radius"].cast<float>();
@@ -307,8 +307,8 @@ std::unique_ptr<Simulation> makeSimulationFromPython(const py::dict& values) {
 	return sim;
 }
 
-PYBIND11_MODULE(_nanosim, module) {
-	module.doc() = "NanoSim fixed-scope physics engine";
+PYBIND11_MODULE(_sim, module) {
+	module.doc() = "sim fixed-scope physics engine";
 
 	py::enum_<StepStatus>(module, "StepStatus")
 		.value("OK", StepStatus::Ok)
@@ -342,9 +342,11 @@ PYBIND11_MODULE(_nanosim, module) {
 				int decimation,
 				const std::vector<int>& linkIds,
 				py::array_t<float, py::array::c_style> normalForceSamples,
+				py::array_t<float, py::array::c_style> jointWrenchSamples,
 				int sampleIndex,
 				py::array_t<float, py::array::c_style> contactPositions) {
 				auto samples = normalForceSamples.mutable_unchecked<3>();
+				auto wrenches = jointWrenchSamples.mutable_unchecked<3>();
 				auto points = contactPositions.mutable_unchecked<3>();
 				const int historyLength = samples.shape(0);
 				const int sensorCount = linkIds.size();
@@ -354,18 +356,30 @@ PYBIND11_MODULE(_nanosim, module) {
 				if (sampleIndex < 0 || sampleIndex >= historyLength) {
 					throw py::value_error("sample_index is out of range");
 				}
+				if (wrenches.shape(0) != historyLength || wrenches.shape(1) != sensorCount || wrenches.shape(2) != 6) {
+					throw py::value_error("joint_wrench_samples must have shape (history_length, sensor_count, 6)");
+				}
 				if (points.shape(0) != sensorCount || points.shape(2) != 3) {
 					throw py::value_error("contact_positions must have shape (sensor_count, point_capacity, 3)");
 				}
 				float* sampleData = normalForceSamples.mutable_data();
+				float* wrenchData = jointWrenchSamples.mutable_data();
 				float* pointData = contactPositions.mutable_data();
 				py::gil_scoped_release release;
-				return stepWithContactSensors(
-					sim, decimation, linkIds, sampleData, historyLength, sampleIndex, pointData, points.shape(1));
+				return stepWithContactSensors(sim,
+					decimation,
+					linkIds,
+					sampleData,
+					wrenchData,
+					historyLength,
+					sampleIndex,
+					pointData,
+					points.shape(1));
 			},
 			py::arg("decimation"),
 			py::arg("link_ids"),
 			py::arg("normal_force_samples").noconvert(),
+			py::arg("joint_wrench_samples").noconvert(),
 			py::arg("sample_index"),
 			py::arg("contact_positions").noconvert())
 		.def("articulation_rigid_body_contacts", &articulationRigidBodyContactsFromPython, py::arg("link_id"))

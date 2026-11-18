@@ -7,42 +7,12 @@ from pathlib import Path
 
 import numpy as np
 import pyvista as pv
-import torch
 import yaml
 from pinch_lift_env import NanoPinchLiftEnv
-from policy import Agent
+from policy import deterministic_steps, load_policy
 from vtkmodules.vtkCommonMath import vtkQuaternionf
 
-import nanosim as ns
-
-
-def load_policy(checkpoint_path):
-    config = yaml.safe_load(checkpoint_path.with_name("rl_config.yaml").read_text(encoding="utf-8"))
-    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    weights = checkpoint["agent"]
-    torch.set_default_dtype(torch.float32)
-    agent = Agent(weights["actor_mean.0.weight"].shape[1], weights["actor_mean.4.weight"].shape[0])
-    agent.load_state_dict(weights)
-    agent.eval()
-    torch.set_num_threads(config["training"]["torch_num_threads"])
-    return agent, config, config["training"]["seed"]
-
-
-def deterministic_steps(agent, env, observation):
-    """Yield deterministic transitions from an already reset env."""
-    device = next(agent.parameters()).device
-    for _ in range(env.config["termination"]["episode_length_steps"]):
-        with torch.inference_mode():
-            action = (
-                agent.deterministic_action(torch.from_numpy(observation).unsqueeze(0).to(device))[0]
-                .cpu()
-                .numpy()
-            )
-        transition = env.step(action)
-        observation, _, terminated, truncated, _ = transition
-        yield transition
-        if terminated or truncated:
-            break
+import sim
 
 
 def record_checkpoint(checkpoint_path):
@@ -56,7 +26,7 @@ def record_checkpoint(checkpoint_path):
     shapes, half_extents = zip(
         *(
             ("box", body.half_extents)
-            if body.core_type == ns.CollisionShapeType.BOX
+            if body.core_type == sim.CollisionShapeType.BOX
             else ("capsule", (body.radius, body.radius, body.half_length + body.radius))
             for body in [bodies[i] for i in env.hand_physical_link_ids] + [bodies[-1]]
         )
@@ -101,8 +71,7 @@ def print_metrics(info, elapsed, title):
     )
     print(
         f"  Continuous hold: final={info['hold_duration']:.3f} s, "
-        f"best={info['max_hold_duration']:.3f} s | "
-        f"XY penalty={'active' if info['horizontal_penalty_active'] else 'inactive'}"
+        f"best={info['max_hold_duration']:.3f} s"
     )
 
 

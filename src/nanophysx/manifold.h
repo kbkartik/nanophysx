@@ -45,8 +45,7 @@ inline CachedContactPoint makeCachedContactPoint(const Simulation& sim, const Co
 		bodyLocalVector(sim, contact.bodyB, contact.normalWorld), sim.settings.minNormalizedVectorSquaredNorm);
 	cached.separation = contact.separation;
 	cached.restDistance = contact.restDistance;
-
-	cached.normalImpulse = contact.normalImpulse;
+	cached.normalImpulse = 0.0f;
 	cached.matchedThisFrame = true;
 	return cached;
 }
@@ -129,13 +128,9 @@ inline int findManifold(const Simulation& sim, const Contact& contact) {
 
 // New body pairs start with no cached points or friction patches.
 inline int createManifold(Simulation& sim, const Contact& contact) {
-	ContactManifold manifold;
+	ContactManifold& manifold = sim.data.manifolds.emplace_back();
 	manifold.bodyA = contact.bodyA;
 	manifold.bodyB = contact.bodyB;
-	manifold.muStatic = contact.muStatic;
-	manifold.muDynamic = contact.muDynamic;
-	manifold.restitution = contact.restitution;
-	sim.data.manifolds.push_back(manifold);
 	return static_cast<int>(sim.data.manifolds.size()) - 1;
 }
 
@@ -220,7 +215,7 @@ inline void updateNewContactFromCache(Simulation& sim, Contact& contact) {
 
 	// Try to let the new contact inherit cached impulse memory from the
 	// nearest compatible point in this manifold.
-	CachedContactPoint candidate = makeCachedContactPoint(sim, contact);
+	const CachedContactPoint candidate = makeCachedContactPoint(sim, contact);
 	const int matchedPointIndex = findMatchingPoint(sim, contact, candidate);
 	if (matchedPointIndex >= 0) {
 		CachedContactPoint& point = manifold.points[matchedPointIndex];
@@ -244,10 +239,6 @@ inline void updateNewContactFromCache(Simulation& sim, Contact& contact) {
 		contact.pointIndex = -1;
 		return;
 	}
-
-	// This is a brand-new manifold point, so it should not inherit any cached
-	// normal impulse.
-	candidate.normalImpulse = 0.0f;
 
 	if (insertIndex == static_cast<int>(manifold.points.size())) {
 		manifold.points.push_back(candidate);
