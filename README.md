@@ -1,9 +1,8 @@
 # nanophysx
 
-nanophysx is a compact educational C++ robotics physics engine with a Python API exposed
-through `import sim`. It implements reduced-coordinate articulation dynamics, convex collision
-detection, persistent contacts, and Projected Gauss-Seidel (PGS) and Temporal Gauss-Seidel (TGS)
-constraint solvers.
+Inspired by Karpathy and with the help of generous codex resets, we built nanophysx. At the risk of tokenmaxxing, byte-for-byte reproduction of physics engine isn't optimized and is not the goal here. I try to reduce parity to the best possible extent, at least for the most critical parts of the physics simulation pipeline. The pedantic reader might find it useful to burn tokens and seek the finer details.
+
+The C++ physics engine provides a Python API that you can access with `import sim`. It implements reduced-coordinate articulation dynamics (ABA), convex collision detection, persistent contacts, and Projected Gauss-Seidel (PGS) and Temporal Gauss-Seidel (TGS) constraint solvers.
 
 The engine supports one articulation tree, one free rigid body, and one ground plane.
 Articulations use revolute joints and locked joints for fixed attachments. Physical geometry
@@ -181,3 +180,38 @@ uv run --frozen tensorboard --logdir runs --samples_per_plugin=scalars=10000
 ```
 
 Open `http://localhost:6006`. Charts use collected transitions as their step count.
+
+## References
+
+### Rigid-body dynamics
+
+- [Rigid Body Dynamics I](https://www.cs.umd.edu/class/fall2022/cmsc828X/LEC/rbd1.pdf) — Ming C. Lin
+- [Interactive Simulation of Rigid Body Dynamics in Computer Graphics](https://animation.rwth-aachen.de/media/papers/2012-EG-STAR_Rigid_Body_Dynamics.pdf) — Jan Bender et al.
+- [Impulse-Based Dynamic Simulation of Rigid Body Systems](https://www.kuffner.org/james/software/dynamics/mirtich/mirtichThesis.pdf) — Brian Mirtich
+- [Physics-Based Animation of Articulated Rigid Body Systems for Virtual Environments](https://delibra.bg.polsl.pl/dlibra/doccontent?id=12190) — Jakub Stępień
+- [Real-Time Rigid Body Simulation on GPUs](https://developer.nvidia.com/gpugems/gpugems3/part-v-physics-simulation/chapter-29-real-time-rigid-body-simulation-gpus) — Takahiro Harada
+
+### Collision detection
+
+- [Collision Detection](https://research.ncl.ac.uk/game/mastersdegree/gametechnologies/previousinformation/physics4collisiondetection/) — Newcastle University, Physics Tutorial 4
+- [The Gilbert–Johnson–Keerthi (GJK) Algorithm](https://realtimecollisiondetection.net/pubs/SIGGRAPH04_Ericson_GJK_notes.pdf) — Christer Ericson
+- [Collision Detection, Contact Generation, and GPU Acceleration](https://sgvr.kaist.ac.kr/~sungeui/Collision_tutorial/Erwin.pdf) — Erwin Coumans
+- [2D Rigid Body Physics and Collision Detection Using Sequential Impulses](https://www.cs.ubc.ca/~rhodin/2020_2021_CPSC_427/lectures/D_CollisionTutorial.pdf) — Tim Straubinger
+
+### Constraints and contact solvers
+
+- [Rigid Body Simulation II (Nonpenetration Constraints)](https://www.cs.cmu.edu/~baraff/sigcourse/notesd2.pdf) — David Baraff
+- [Iterative Dynamics with Temporal Coherence](https://www.gamedevs.org/uploads/iterative-dynamics-with-temporal-coherence.pdf) — Erin Catto
+- [Exploring MLCP Solvers and Featherstone](https://media.gdcvault.com/GDC2014/Presentations/Coumans_Erwin_Physics_for_Game.pdf) — Erwin Coumans
+- [Constrained Particle Simulation](https://www.johnmturner.com/cvpages/sim/simProj3.html) — John Turner
+- [Kinematic and Dynamic Solvers](https://forum.freecad.org/t/kinematic-dynamic-solvers/69478) — FreeCAD Forum
+
+### Books, courses, and tutorials
+
+- [Physics-Based Animation](https://iphys.wordpress.com/wp-content/uploads/2020/01/erleben.ea05.pdf) — Kenny Erleben et al.
+- [Physically Based Modeling](https://graphics.stanford.edu/courses/cs448b-00-winter/papers/phys_model.pdf) — SIGGRAPH 1999 course notes
+- [Real Time Physics](https://matthias-research.github.io/pages/publications/realtimeCoursenotes.pdf) — Matthias Müller et al.
+- [Game Physics Series](https://allenchou.net/game-physics-series/) — Allen Chou
+- [Game Technologies](https://research.ncl.ac.uk/game/mastersdegree/gametechnologies/) — Newcastle University
+- [Computer Animation (CS 7496) Course Calendar](https://sites.cc.gatech.edu/classes/AY2017/cs7496_fall/Calendar.html) — Georgia Tech
+- [Game Physics Reading List](https://perso.liris.cnrs.fr/nicolas.pronost/UUCourses/GamePhysics/literature.html) — Utrecht University
